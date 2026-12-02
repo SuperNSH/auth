@@ -22,11 +22,11 @@ read the crate's signals directly. Sign-out calls `sign_out()`.
 - The repo's `crates/nsh-auth` and `crates/nsh-auth-keyring` (path
   dependencies, part of this repository).
 - The sibling library the default transport runs on, cloned alongside it —
-  `nsh-http` (the paths assume `~/fo/nsh-http`; adjust if your checkout
+  `nsh-http` (the paths assume `~/nsh/http`; adjust if your checkout
   lives elsewhere). It is an external dependency, not part of this
   repository, and stays read-only for this build:
   `examples/host-desktop/Cargo.toml` refers to
-  `../../../nsh-http/crates/nsh-http`.
+  `../../../http/crates/nsh-http`.
 
 ## Which transport
 
@@ -35,7 +35,7 @@ Token and userinfo calls run over the platform's own transport by default:
 seam onto the sibling `nsh-http` client, whose transport is
 `nsh_core::prelude::fetch` — the engine's network stack, the only path that
 runs under the app's capability checks and answers NSH's stubs and test
-clocks (measured comparison: `~/fo/nsh-http/docs/decision.md`).
+clocks (measured comparison: `~/nsh/http/docs/decision.md`).
 
 `--transport reqwest` switches to `crates/nsh-auth`'s `ReqwestHttp` (reqwest
 + rustls). It is the bypass-the-platform transport: it opens its own
