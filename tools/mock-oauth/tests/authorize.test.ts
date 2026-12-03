@@ -12,7 +12,7 @@ describe("authorize happy path (each provider's real shape)", () => {
           client_id: "nsh-auth-sandbox-client",
           redirect_uri: REDIRECT,
           scope: "email",
-          state: "st&te=weird +ünïcode", // hostile state must come back byte-identical
+          state: "st&te=weird +ünïcode",
         });
         expect(cb.params.error).toBeUndefined();
         expect(cb.params.code).toMatch(/^nsh-sandbox-code-/);
@@ -164,7 +164,6 @@ describe("authorize request validation (provider-real failures)", () => {
   });
 });
 
-// local fetch that never follows redirects and keeps raw text
 async function get2(rawUrl: string) {
   const res = await fetch(rawUrl, { redirect: "manual" });
   return { status: res.status, text: await res.text() };

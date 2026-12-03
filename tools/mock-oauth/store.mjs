@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
 
-const CODE_TTL_MS = 120_000; // brief: codes expire after 120 seconds (expired_code)
+const CODE_TTL_MS = 120_000;
 
 export function createStore() {
-  const codes = new Map(); // code -> entry
-  const refresh = new Map(); // refresh token -> { family, used, revoked, provider }
-  const access = new Map(); // access token -> { family, provider, scopes, issuedAt }
-  const families = new Map(); // family id -> { revoked, provider, clientId, scopes, scopesRaw, nonce }
+  const codes = new Map();
+  const refresh = new Map();
+  const access = new Map();
+  const families = new Map();
 
   const now = () => Date.now();
 
@@ -73,7 +73,6 @@ export function createStore() {
       return rec;
     },
 
-    // Single-use refresh: rotation marks the old token used; reuse revokes the family.
     rotateRefresh(refRec) {
       refRec.used = true;
       const family = families.get(refRec.family);
@@ -112,7 +111,6 @@ export function createStore() {
   };
 }
 
-// Token formats keep each provider's real prefix style while staying unmistakably sandbox.
 function accessTokenString(provider) {
   switch (provider) {
     case "github": return "gho_nshsandbox" + randomBytes(16).toString("hex");

@@ -1,6 +1,3 @@
-// UI preview: the demo's styled pieces with fake data and no nsh-auth import, so
-// the look, the form and the userinfo query stay testable independently of the
-// sibling package. Not part of the real app flow.
 import { mount, signal, Scroll, Text, View } from "nsh";
 import { AccountActions } from "./src/components/account-actions";
 import { CallbackPasteBack } from "./src/components/callback-paste-back";
@@ -13,8 +10,6 @@ import { ErrorBanner } from "./src/ui/error-banner";
 import { ProfileView, createProfileQuery } from "./src/ui/profile-card";
 import { MOCK_BASE_URL, PREVIEW_CLAIMS } from "./src/dev/fixtures";
 
-// Realm-switch probe: the profile query's key follows the provider, so this
-// must load the other realm's profile instead of serving the cached one.
 function RealmSwitchProbe() {
   const realm = signal<"mock" | "oidc">("mock");
   const profile = createProfileQuery({
@@ -35,7 +30,6 @@ function RealmSwitchProbe() {
   );
 }
 
-// The query-backed profile card, beside the realm-switch probe.
 function PreviewProfile() {
   const profile = createProfileQuery({
     baseUrl: MOCK_BASE_URL,
@@ -66,7 +60,6 @@ function PreviewApp() {
         <If when={pressed()}>
           {(id) => <Text class="text-sm text-muted-foreground">{`Pressed: ${id()}`}</Text>}
         </If>
-        {/* The account screen's signed-in-state controls; handlers are no-ops here. */}
         <View class="gap-2" testID="account-actions-preview">
           <Text class="text-sm font-medium text-card-foreground">Account actions (signed-in state)</Text>
           <AccountActions onRefresh={() => {}} onSignOut={() => {}} />

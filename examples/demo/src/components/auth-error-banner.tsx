@@ -1,4 +1,3 @@
-// The auth error signal as a banner, shown on whichever screen is up.
 import { authError } from "../auth";
 import { ErrorBanner } from "../ui/error-banner";
 

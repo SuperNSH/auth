@@ -1,7 +1,3 @@
-//! Sign-out: revocation at the provider, local clearing and signal reset;
-//! and restoring a persisted session on a fresh service (the core half of
-//! the restart proof — the secure-storage half belongs to the hosts).
-
 mod common;
 
 use common::{mock_config, setup, setup_with, sign_in};
@@ -29,9 +25,6 @@ async fn sign_out_revokes_clears_and_resets_the_signals() {
     assert_eq!(setup.store.load("mock").unwrap(), None);
 }
 
-/// A 5xx revoke is a transient failure of the provider's side (retryable,
-/// status only), and the local sign-out stands regardless: tokens are
-/// cleared first, revocation reports separately.
 #[tokio::test]
 async fn a_5xx_revoke_failure_is_transient_and_the_local_sign_out_stands() {
     let setup = setup(mock_config);
@@ -63,7 +56,6 @@ async fn a_persisted_session_restores_into_a_fresh_service() {
     let session = sign_in(&first).await;
     let shared_store = Arc::clone(&first.store);
 
-    // A new service on the same store: what an app restart looks like.
     let second = setup_with(mock_config, shared_store);
     assert_eq!(second.auth.session.get_untracked(), None);
 

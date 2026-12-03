@@ -1,5 +1,3 @@
-//! ID-token claim reading and RS256 verification against a provider's JWKS.
-
 use crate::error::AuthError;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -10,29 +8,20 @@ use rsa::{
     pkcs1v15::{Signature, VerifyingKey},
 };
 
-/// What an id token is checked against when one arrives.
 #[derive(Debug, Clone)]
 pub struct IdTokenChecks<'a> {
-    /// The nonce sent in the authorize request, when one was sent.
     pub nonce: Option<&'a str>,
-    /// The expected `iss`; skipped when the provider's issuer varies by
-    /// tenant (Microsoft).
     pub issuer: Option<&'a str>,
-    /// The app's client id, which must appear in `aud`.
     pub audience: &'a str,
     pub now_ms: i64,
 }
 
-/// The token's claims without any signature check. For inspection and for
-/// providers with no JWKS; sign-in paths verify first when keys exist.
 pub fn claims(token: &str) -> Result<serde_json::Value, AuthError> {
     let (header, claims, _) = split(token)?;
     check_alg(&header)?;
     Ok(claims)
 }
 
-/// Verifies the token's RS256 signature against `jwks` and checks the
-/// binding claims, returning the claims.
 pub(crate) fn verify(
     token: &str,
     jwks: &serde_json::Value,
@@ -81,7 +70,6 @@ pub(crate) fn verify(
     Ok(claims)
 }
 
-/// Everything before the second dot: the bytes the signature covers.
 fn signing_input(token: &str) -> &str {
     &token[..token.rfind('.').unwrap_or(0)]
 }
@@ -136,8 +124,6 @@ fn jwks_public_key(jwks: &serde_json::Value, kid: Option<&str>) -> Result<RsaPub
         .get("keys")
         .and_then(|k| k.as_array())
         .ok_or_else(|| AuthError::Unknown("jwks carries no keys array".to_owned()))?;
-    // With no kid on the token the first signing key is used: providers with
-    // one key (Apple's current set) do not send one either.
     let key = keys
         .iter()
         .find(|k| {

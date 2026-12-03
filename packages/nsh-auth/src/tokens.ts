@@ -14,7 +14,6 @@ export interface ExchangeOptions {
   clientId: string;
   redirectUri: string;
   code: string;
-  /** Only sent when the provider uses PKCE; absent on no-PKCE flows (Apple). */
   codeVerifier?: string;
   brokerUrl?: string;
   nowMs: () => number;
@@ -42,7 +41,6 @@ export async function exchangeCode(options: ExchangeOptions): Promise<TokenRespo
       await postJson(`${options.brokerUrl}/token`, {
         provider: provider.id,
         code: options.code,
-        // PKCE-less providers (Apple) take no verifier through the broker.
         ...(provider.usePkce ? { codeVerifier: options.codeVerifier } : {}),
         redirectUri: options.redirectUri,
       }),
@@ -52,7 +50,6 @@ export async function exchangeCode(options: ExchangeOptions): Promise<TokenRespo
   }
   if (!provider.tokenUrl) throw new AuthError("unknown", `${provider.id} has no token endpoint`);
   if (provider.tokenMethod === "GET") {
-    // Facebook's OIDC flow: the code exchange is a GET with the verifier in the query.
     const url = new URL(provider.tokenUrl);
     url.searchParams.set("client_id", options.clientId);
     url.searchParams.set("redirect_uri", options.redirectUri);
@@ -185,7 +182,6 @@ async function getJson(url: string): Promise<Record<string, unknown>> {
   return readJson(response);
 }
 
-// 5xx is the endpoint's failure, not the grant's: it retries, unlike a 400 OAuth error.
 function rejectServerError(response: Response): void {
   if (response.status >= 500) {
     throw new AuthError("server_error", `${response.url} returned ${response.status}`);
@@ -204,7 +200,6 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   return readBody(response, "unknown");
 }
 
-// A 204 carries no body; anything else unreadable counts against the caller's code.
 async function readBody(response: Response, malformed: AuthErrorCode): Promise<Record<string, unknown>> {
   if (response.status === 204) return {};
   try {

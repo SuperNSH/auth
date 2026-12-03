@@ -1,18 +1,3 @@
-//! OAuth and social sign-in for Native Shell Rust apps: provider
-//! definitions, PKCE, `state` and `nonce`, authorize-URL building, callback
-//! validation, token exchange and refresh, ID-token verification against the
-//! provider's JWKS, revocation and a session store, published as signals.
-//!
-//! Pure protocol and state: no UI, no platform bindings, no client secret
-//! anywhere. A confidential provider (GitHub, Apple's secret JWT, Facebook's
-//! classic manual-flow shape) is reached through `AuthConfig::broker_url`,
-//! which names the app owner's broker process; the secret lives there. The
-//! embedding host opens the authorize URL, catches the redirect (loopback
-//! listener, custom scheme or web redirect) and holds secure storage.
-//!
-//! `Auth::new` makes signals, so it must run where a reactive runtime is
-//! entered: a component body, or `nsh_core::element::create_root`.
-
 mod callback;
 mod clock;
 mod error;
@@ -42,17 +27,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use token::Transport;
 
-/// The `state`, `nonce` and PKCE verifier of one authorize request, held
-/// until its callback arrives. Single use: `complete` consumes it.
 struct PendingAuth {
     state: String,
     nonce: Option<String>,
     verifier: Option<String>,
 }
 
-/// The auth service: one signal set for the active session, one config per
-/// provider, single-flight refresh. Construct it under an owner that
-/// outlives its use (`create_root` suits app-wide state).
 pub struct Auth {
     pub session: Signal<Option<Session>>,
     pub user: Signal<Option<UserInfo>>,
@@ -60,8 +40,6 @@ pub struct Auth {
     pub error: Signal<Option<AuthError>>,
     configs: Stored<HashMap<ProviderId, AuthConfig>>,
     pending: Stored<HashMap<ProviderId, PendingAuth>>,
-    /// One in-flight refresh shared by parallel callers; the active session
-    /// is single, so one flight covers every provider.
     refresh_flight: Stored<Option<Arc<RefreshFlight>>>,
     store: Arc<dyn SessionStore>,
     clock: Arc<dyn Clock>,
@@ -91,7 +69,6 @@ impl Auth {
         }
     }
 
-    /// Adds or replaces one provider's config, keeping the same signal set.
     pub fn register(&self, config: AuthConfig) {
         self.configs.with(|c| {
             c.insert(config.provider, config);
@@ -104,12 +81,6 @@ impl Auth {
             .ok_or_else(|| AuthError::Unknown(format!("{} is not configured", provider.as_str())))
     }
 
-    /// The callback must land on the redirect the app registered: a code
-    /// delivered to another origin is not ours to use, whatever its state
-    /// says. Loopback ports are exempt — RFC 8252 lets the OS pick a fresh
-    /// port per request — web origins compare scheme, host and port, custom
-    /// schemes compare the scheme itself, and plain http is accepted only on
-    /// loopback: a non-loopback http redirect_uri matches nothing.
     fn check_callback_origin(callback_url: &str, redirect_uri: &str) -> Result<(), AuthError> {
         let reject = |what: &str| {
             AuthError::Unknown(format!(
@@ -127,9 +98,6 @@ impl Auth {
                 || matches!(url.host(), Some(url::Host::Ipv6(a)) if a.is_loopback())
         };
         let same = match redirect.scheme() {
-            // Plain http is a redirect only on loopback: a non-loopback
-            // http redirect_uri is a misconfiguration, and no callback —
-            // not even a same-origin one — is accepted for it.
             "http" => {
                 loopback_host(&redirect) && callback.scheme() == "http" && loopback_host(&callback)
             }
@@ -138,8 +106,6 @@ impl Auth {
                     && callback.host() == redirect.host()
                     && callback.port_or_known_default() == redirect.port_or_known_default()
             }
-            // Custom schemes carry no authority: the scheme is the whole
-            // comparison.
             scheme => callback.scheme() == scheme,
         };
         if same {
@@ -156,9 +122,6 @@ impl Auth {
         }
     }
 
-    /// Builds the provider's authorize URL and records the `state`, `nonce`
-    /// and PKCE verifier its callback will be checked against. The host
-    /// opens `url` and routes the redirect by `redirect`.
     pub fn authorize_request(&self, provider: ProviderId) -> Result<AuthorizeRequest, AuthError> {
         let config = self.config_of(provider)?;
         let def = def(provider);
@@ -187,8 +150,6 @@ impl Auth {
                 pairs.append_pair(key, value);
             }
         }
-        // The redirect must be classifiable before any flow state exists: a
-        // misconfigured redirect_uri must not leave a live pending entry.
         let redirect = RedirectKind::of(&config.redirect_uri)?;
         self.pending.with(|p| {
             p.insert(
@@ -206,10 +167,6 @@ impl Auth {
         })
     }
 
-    /// The full return leg: validate the callback, exchange the code (through
-    /// the broker when one is configured), verify the id token when the
-    /// provider has a JWKS, fetch the user, persist the session and publish
-    /// the signals.
     pub async fn complete(
         &self,
         provider: ProviderId,
@@ -227,8 +184,6 @@ impl Auth {
                 )),
             });
         }
-        // The pending entry is consumed whether or not the state matches:
-        // state is single-use, so a mismatched probe burns the flow.
         let pending = self.pending.with(|p| p.remove(&provider));
         let Some(pending) = pending else {
             return Err(AuthError::StateMismatch);
@@ -244,8 +199,6 @@ impl Auth {
 
         let was = self.status.get_untracked();
         self.status.set(AuthStatus::SigningIn);
-        // Any failure from here on is a failed sign-in attempt, not an
-        // in-progress one: the status goes back to what it was.
         match self.finish_sign_in(provider, &config, &code, pending).await {
             Ok(session) => Ok(session),
             Err(error) => {
@@ -282,8 +235,6 @@ impl Auth {
                     },
                 )?)
             }
-            // No JWKS configured: claims are read unverified. Providers
-            // without keys endpoints issue no signature to check.
             Some(id_token) => Some(jwt::claims(id_token)?),
             None => None,
         };
@@ -310,8 +261,6 @@ impl Auth {
         Ok(session)
     }
 
-    /// Refreshes the active session's access token. Parallel callers share
-    /// one in-flight exchange. A revoked grant signs the app out.
     pub async fn refresh(&self) -> Result<Session, AuthError> {
         let Some(current) = self.session.get_untracked() else {
             return Err(AuthError::Unknown("no session to refresh".to_owned()));
@@ -327,17 +276,12 @@ impl Auth {
         let (future, started) = self.join_or_start_refresh(config, refresh_token);
         let result = future.await;
         if let Some(mine) = started {
-            // Take the flight slot back only if a later refresh did not
-            // already replace it.
             self.refresh_flight.with(|f| {
                 if f.as_ref().is_some_and(|flight| Arc::ptr_eq(flight, &mine)) {
                     *f = None;
                 }
             });
         }
-        // A sign-in that landed while this refresh was in flight owns the
-        // signals and the store now; a stale flight's answer must not be
-        // saved or published over it. The caller still gets its answer.
         let still_current = self.session.get_untracked().is_some_and(|live| {
             live.provider == current.provider
                 && live.refresh_token.as_deref() == current.refresh_token.as_deref()
@@ -359,8 +303,6 @@ impl Auth {
             }
             Err(error) => {
                 if error == AuthError::InvalidGrant {
-                    // The provider dropped the grant: local sign-out is the
-                    // only honest state left.
                     if still_current {
                         self.local_sign_out();
                         self.error.set(Some(error.clone()));
@@ -380,9 +322,6 @@ impl Auth {
         refresh_token: String,
     ) -> (RefreshFut, Option<Arc<RefreshFlight>>) {
         let existing = self.refresh_flight.with(|f| f.clone());
-        // Only a flight started for this same refresh token may be joined:
-        // an orphaned flight for an older token belongs to a session that
-        // is no longer current.
         if let Some(flight) = existing
             && flight.is_for(&refresh_token)
         {
@@ -392,8 +331,6 @@ impl Auth {
         let clock = Arc::clone(&self.clock);
         let provider = config.provider;
         let scopes = config.scopes.join(" ");
-        // The work is pure HTTP over owned data, so the flight's future is
-        // Send and no signal is touched off the engine thread.
         let work: flight::Work = {
             let refresh_token = refresh_token.clone();
             Box::pin(async move {
@@ -417,9 +354,6 @@ impl Auth {
         (future, Some(flight))
     }
 
-    /// Revokes the session's tokens at the provider (when it has a revocation
-    /// endpoint or a broker), clears the store and resets the signals. Local
-    /// state is cleared first: a failed revoke must not keep tokens around.
     pub async fn sign_out(&self) -> Result<(), AuthError> {
         let session = self.session.get_untracked();
         self.local_sign_out();
@@ -435,9 +369,6 @@ impl Auth {
         Ok(())
     }
 
-    /// Loads a persisted session into the signals (app restart). The user
-    /// signal refills on the next userinfo fetch, which hosts trigger
-    /// themselves.
     pub fn restore(&self, provider: ProviderId) -> Result<Option<Session>, AuthError> {
         match self.store.load(provider.as_str())? {
             Some(session) => {
@@ -460,7 +391,6 @@ impl Auth {
         if let Some(session) = self.session.get_untracked()
             && let Err(error) = self.store.clear(session.provider.as_str())
         {
-            // The store failed to clear: say so rather than hide it.
             self.error.set(Some(error));
         }
         self.publish(None, None, AuthStatus::SignedOut);

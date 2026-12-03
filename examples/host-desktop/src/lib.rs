@@ -1,6 +1,3 @@
-//! The nsh-auth desktop launcher: a sign-in screen over the system browser
-//! and a 127.0.0.1 loopback callback. `nsh.json` `"root"` names [`App`].
-
 mod browser;
 mod flow;
 mod loopback;
@@ -21,18 +18,13 @@ use nsh_core::prelude::*;
 
 use crate::flow::{Launcher, sign_in};
 
-/// The app's UI set (`nsh.json` `"rust"`): what `nsh run` mounts and `cargo
-/// run` starts.
 #[native_module("host-desktop/native")]
 fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
 
-/// The root: connect once (loopback bind + the crate's `Auth`), then its one
-/// window with the one screen. A `--provider <id>` argument starts that flow.
 #[component]
 pub fn App() -> impl IntoElement {
-    // Outside `content`, which runs again each time the window opens.
     let launcher = Launcher::connect();
     if let Ok(launcher) = &launcher
         && let Some(provider) = launcher.startup_provider
@@ -54,7 +46,6 @@ pub fn App() -> impl IntoElement {
         })
 }
 
-/// Startup failed before any flow could run: say what and stop here.
 fn start_error(message: String) -> impl IntoElement {
     view()
         .flex_1()

@@ -12,30 +12,24 @@ export type ProviderId =
 export interface ProviderConfig {
   id: ProviderId;
   authorizeUrl: string;
-  /** null: the client secret belongs server-side, so the exchange goes through `brokerUrl`. */
   tokenUrl: string | null;
   tokenMethod: "GET" | "POST";
   userinfoUrl: string | null;
   revokeUrl: string | null;
   revokeMethod?: "DELETE";
   jwksUrl: string | null;
-  /** id-token `iss` to enforce; null: the issuer varies (Microsoft tenants), so it is not checked. */
   issuer: string | null;
   defaultScopes: string[];
-  /** S256 PKCE on the authorize leg; false where the provider has none (Apple). */
   usePkce: boolean;
   wantsNonce: boolean;
   needsBroker: boolean;
   responseMode?: "form_post";
-  /** Fixed authorize parameters the provider documents (Google's refresh consent). */
   authorizeExtras?: Record<string, string>;
-  /** Google revokes the refresh token, which kills its access tokens too. */
   revokeWithRefresh?: boolean;
 }
 
 export const DEFAULT_MOCK_BASE_URL = "http://127.0.0.1:8755";
 
-// Per-provider facts from fixtures/provider-catalog.json and docs/providers.md (a)-(d).
 export function providerConfig(id: ProviderId, mockBaseUrl: string = DEFAULT_MOCK_BASE_URL): ProviderConfig {
   switch (id) {
     case "google":
@@ -56,9 +50,6 @@ export function providerConfig(id: ProviderId, mockBaseUrl: string = DEFAULT_MOC
         revokeWithRefresh: true,
       };
     case "facebook":
-      // The OIDC code flow with PKCE for public clients: the verifier makes the
-      // secret optional, and the ID token rides on the openid scope. The classic
-      // secret-bearing manual flow stays behind the broker.
       return {
         id,
         authorizeUrl: "https://www.facebook.com/v27.0/dialog/oauth",
@@ -90,7 +81,6 @@ export function providerConfig(id: ProviderId, mockBaseUrl: string = DEFAULT_MOC
         needsBroker: false,
       };
     case "github":
-      // The web flow still needs a client secret at the token endpoint: broker only.
       return {
         id,
         authorizeUrl: "https://github.com/login/oauth/authorize",
@@ -106,8 +96,6 @@ export function providerConfig(id: ProviderId, mockBaseUrl: string = DEFAULT_MOC
         needsBroker: true,
       };
     case "apple":
-      // Apple's client secret is a signed JWT — the catalog has no PKCE for it.
-      // form_post is Apple's redirect rule; broker only.
       return {
         id,
         authorizeUrl: "https://appleid.apple.com/auth/authorize",
@@ -124,7 +112,6 @@ export function providerConfig(id: ProviderId, mockBaseUrl: string = DEFAULT_MOC
         responseMode: "form_post",
       };
     case "microsoft":
-      // A public client with PKCE needs no secret; identity also comes from Graph's OIDC userinfo.
       return {
         id,
         authorizeUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
@@ -156,9 +143,6 @@ export function providerConfig(id: ProviderId, mockBaseUrl: string = DEFAULT_MOC
       };
     case "oidc":
     case "mock":
-      // Route tables of the sandbox mock server (tools/mock-oauth
-      // providers.mjs), where "oidc" is its own realm next to the plain mock.
-      // Issuers follow each realm's discovery document.
       return {
         id,
         authorizeUrl: `${mockBaseUrl}/${id}/authorize`,

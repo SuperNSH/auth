@@ -1,7 +1,3 @@
-//! Single-flight refresh: parallel callers share one in-flight exchange.
-//! The first caller drives the HTTP work; the others wait on the same result
-//! and each applies it once to the signals.
-
 use crate::error::AuthError;
 use crate::session::Session;
 use std::future::Future;
@@ -16,18 +12,13 @@ enum FlightState {
     Done(Result<Session, AuthError>),
 }
 
-/// One in-flight refresh, shared by every concurrent caller. It carries the
-/// refresh token it was started for: a caller may only join a flight of its
-/// own token, so a stale flight can never answer for a newer session.
 pub(crate) struct RefreshFlight {
     refresh_token: String,
     state: Mutex<FlightState>,
-    /// Set when a driver was cancelled mid-flight, so a waiter takes over.
     work: Mutex<Option<Work>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    // A panicking holder leaves valid data; a poisoned lock is still usable.
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -51,7 +42,6 @@ impl RefreshFlight {
         RefreshFut::Waiter { flight }
     }
 
-    /// Whether this flight was started for `refresh_token`.
     pub(crate) fn is_for(&self, refresh_token: &str) -> bool {
         self.refresh_token == refresh_token
     }
@@ -87,7 +77,6 @@ impl RefreshFut {
         cx: &mut Context<'_>,
     ) -> Poll<Result<Session, AuthError>> {
         let Some(pending) = work.as_mut() else {
-            // Finished on an earlier poll; the answer is in the flight.
             return match &*lock(&flight.state) {
                 FlightState::Done(result) => Poll::Ready(result.clone()),
                 FlightState::Pending(_) => Poll::Pending,
@@ -115,11 +104,6 @@ impl Future for RefreshFut {
                     return Self::poll_driver(flight, work, cx);
                 }
                 RefreshFut::Waiter { flight } => {
-                    // One lock covers both the Done check and the waker
-                    // registration: a finish() that runs in between must
-                    // still find this waiter's waker and wake it. Checking
-                    // and registering in separate locks would let a finish
-                    // slip through and leave the waiter pending forever.
                     let abandoned = {
                         let mut state = lock(&flight.state);
                         match &mut *state {
@@ -133,9 +117,6 @@ impl Future for RefreshFut {
                         lock(&flight.work).take()
                     };
                     if let Some(work) = abandoned {
-                        // A cancelled driver's work: this waiter drives it.
-                        // Its registered waker becomes a harmless self-wake
-                        // when the flight finishes.
                         *this = RefreshFut::Driver {
                             flight: Arc::clone(flight),
                             work: Some(work),
@@ -151,7 +132,6 @@ impl Future for RefreshFut {
 
 impl Drop for RefreshFut {
     fn drop(&mut self) {
-        // A cancelled driver hands unfinished work back and wakes a waiter.
         if let RefreshFut::Driver { flight, work } = self
             && let Some(work) = work.take()
         {
@@ -185,7 +165,6 @@ mod tests {
         }
     }
 
-    /// A waker that records being woken.
     struct Flag(AtomicBool);
 
     impl Wake for Flag {
@@ -204,7 +183,6 @@ mod tests {
         let mut waiter = RefreshFlight::join(flight);
         assert!(Pin::new(&mut waiter).poll(&mut cx).is_pending());
         assert!(!flag.0.load(Ordering::SeqCst));
-        // The driver finishing later must reach the already-registered waiter.
         waiter.flight_for_test().finish(Ok(session("at-1")));
         assert!(flag.0.load(Ordering::SeqCst), "finish() must wake waiters");
         assert!(matches!(
@@ -217,7 +195,6 @@ mod tests {
     fn a_cancelled_drivers_work_is_taken_over_by_a_waiter() {
         let (flight, driver) =
             RefreshFlight::start(Box::pin(async { Ok(session("at-1")) }), "rt-1".to_owned());
-        // Dropping the undriven driver puts the work back for a waiter.
         drop(driver);
         let mut waiter = RefreshFlight::join(flight);
         let waker = Waker::noop();
@@ -237,7 +214,6 @@ mod tests {
     }
 
     impl RefreshFut {
-        // Tests reach the flight they hold; production code never needs it.
         fn flight_for_test(&mut self) -> Arc<RefreshFlight> {
             match self {
                 RefreshFut::Driver { flight, .. } | RefreshFut::Waiter { flight } => {

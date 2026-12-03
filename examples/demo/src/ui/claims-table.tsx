@@ -1,5 +1,3 @@
-// The tokens readout: id_token claims as rows, plus what the session holds. The
-// auth layer (or a test) hands the claims in; this file knows no nsh-auth.
 import { Text, View } from "nsh";
 
 export function ClaimsTable(props: {
@@ -36,7 +34,6 @@ export function ClaimsTable(props: {
   );
 }
 
-/** Epoch-second claims read as dates; `aud` lists may be arrays. */
 export function claimsToRows(claims: Record<string, unknown> | null): { key: string; value: string }[] {
   if (!claims) return [];
   const keys = ["iss", "aud", "sub", "nonce", "exp", "iat", "name", "email"];

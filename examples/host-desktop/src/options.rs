@@ -1,6 +1,3 @@
-//! The launcher's command line, parsed once and shared by `main.rs` and the
-//! app root. Plain Rust, no NSH, so tests build values directly.
-
 pub const USAGE: &str = "nsh-auth desktop launcher
 
 Usage: cargo run -p host-desktop -- [options]
@@ -28,28 +25,14 @@ Usage: cargo run -p host-desktop -- [options]
 
 #[derive(Clone)]
 pub struct Options {
-    /// `--provider <id>`: the flow the window starts on launch, if it names
-    /// one this launcher offers.
     pub provider: Option<String>,
-    /// Base URL the mock provider is reached at when the crate's catalog
-    /// default is not the one in use.
     pub mock_url: Option<String>,
-    /// The token broker that confidential providers (GitHub) exchange
-    /// through; no client secret ever lives in this app.
     pub broker_url: String,
-    /// `--store <json|keyring>`: which store backs sessions; `None` asks for
-    /// the per-OS default. `pub(crate)`: `StoreKind` is an internal type.
     pub(crate) store: Option<crate::session_store::StoreKind>,
-    /// `--transport <nsh|reqwest>`: which HTTP transport the flows run on;
-    /// the platform fetch by default.
     pub(crate) transport: crate::nsh_http_transport::TransportKind,
-    /// `--redirect-port <port>`: pin the loopback callback port; `None`
-    /// binds an OS-assigned port.
     pub redirect_port: Option<u16>,
-    /// `--print-urls`: print one authorize URL on stdout and exit.
     pub print_urls: bool,
     pub help: bool,
-    /// A known flag lost its value, or nothing usable was given at all.
     pub invalid: bool,
 }
 
@@ -70,8 +53,6 @@ impl Default for Options {
 }
 
 impl Options {
-    /// Unknown flags are warned about and ignored so `nsh run` can hand the
-    /// binary its own arguments; a value-less known flag is a mistake.
     pub fn from_env() -> Self {
         Self::from_args(
             std::env::args_os()
@@ -80,8 +61,6 @@ impl Options {
         )
     }
 
-    /// The parser over any argument stream, so tests run it without a
-    /// process command line.
     pub fn from_args(args: impl Iterator<Item = String>) -> Self {
         let mut options = Self::default();
         let mut args = args;
@@ -196,7 +175,6 @@ mod tests {
             args(&["--redirect-port", "18089"]).redirect_port,
             Some(18_089)
         );
-        // Port 0 is the OS-assigned default; asking for it by name is a typo.
         assert!(args(&["--redirect-port", "0"]).invalid);
         assert!(args(&["--redirect-port", "70000"]).invalid);
         assert!(args(&["--redirect-port", "callback"]).invalid);

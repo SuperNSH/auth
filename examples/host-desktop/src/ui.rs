@@ -1,6 +1,3 @@
-//! The launcher's screen and its styled controls: an outline button per
-//! provider, the crate's status, error and session signals, sign-out.
-
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
@@ -45,7 +42,6 @@ fn header() -> impl IntoElement {
 }
 
 fn listener_line(launcher: &Launcher) -> impl IntoElement {
-    // Bound once per run, so the value form is correct: it never changes.
     text(format!("Listening on {}", launcher.redirect_origin))
         .text_sm()
         .text_color(move || theme().muted_foreground)
@@ -111,7 +107,6 @@ fn status_text(status: nsh_auth::AuthStatus) -> &'static str {
     }
 }
 
-/// Launcher-side failures (bind, browser), near where the flow was started.
 fn local_error_line(launcher: Launcher) -> impl IntoElement {
     let present = launcher.clone();
     let message = launcher;
@@ -131,7 +126,6 @@ fn local_error_line(launcher: Launcher) -> impl IntoElement {
     )
 }
 
-/// The crate's `error` signal: what the provider or the exchange said.
 fn crate_error_line(launcher: Launcher) -> impl IntoElement {
     let present = launcher.clone();
     let message = launcher;
@@ -168,8 +162,6 @@ fn session_card(launcher: Launcher) -> impl IntoElement {
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD),
         )
-        // Individual fields only: `Session` also holds the tokens, and they
-        // never reach the screen or the log.
         .child(detail_row("Provider", move || {
             provider.session.with(|session| {
                 session
@@ -204,8 +196,6 @@ fn session_card(launcher: Launcher) -> impl IntoElement {
         )
 }
 
-/// `expires_at` is milliseconds since the epoch; 0 means the provider sent
-/// no expiry (GitHub tokens do not expire).
 fn expiry_text(expires_at: i64) -> String {
     if expires_at == 0 {
         "No expiry".to_owned()
@@ -214,7 +204,6 @@ fn expiry_text(expires_at: i64) -> String {
     }
 }
 
-/// Name and email when the provider sent them; `sub` otherwise.
 fn user_line(user: &nsh_auth::UserInfo) -> String {
     match (&user.name, &user.email) {
         (Some(name), Some(email)) => format!("{name} <{email}>"),

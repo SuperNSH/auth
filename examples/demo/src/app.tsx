@@ -1,5 +1,3 @@
-// The app root factory: App.tsx mounts it around the nsh-query-backed account
-// screen on every surface.
 import { cleanup, effect, host, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import {
@@ -17,10 +15,8 @@ import { SignInScreen } from "./screens/sign-in-screen";
 
 type AccountScreenComponent = (props: { onSignOut: () => void }) => JSX.Element;
 
-/** Builds the root around an account screen; App.tsx calls this. */
 export function createAppRoot(AccountScreen: AccountScreenComponent) {
   return function AppRoot() {
-    // Runs once: reads the host's config (async), then builds the auth instance.
     effect(() => {
       void initAuth();
     });
@@ -40,18 +36,12 @@ export function createAppRoot(AccountScreen: AccountScreenComponent) {
 }
 
 function AuthRoot(props: { AccountScreen: AccountScreenComponent }) {
-  // The web host's event is the return leg there (a page bridge forwards the
-  // redirect); the iOS and Android hosts return the callback from auth.authorize
-  // itself, so this listener stays quiet on them. Rendering-time registration
-  // stops with AuthRoot.
   const stopRedirect = host.on("auth.redirect", (payload) => {
     const url = (payload as { url?: unknown } | null)?.url;
     if (typeof url === "string") void handleRedirect(url).catch(() => {});
   });
   cleanup(stopRedirect);
 
-  // Test-only hook (no real host sends it): fires concurrent refreshes at once,
-  // so a headless test can watch the package's single-flight through the UI.
   const stopRefreshBurst = host.on("auth.test.refreshBurst", (payload) => {
     const count = (payload as { count?: unknown } | null)?.count;
     if (typeof count === "number" && count > 0) {
@@ -60,7 +50,6 @@ function AuthRoot(props: { AccountScreen: AccountScreenComponent }) {
   });
   cleanup(stopRefreshBurst);
 
-  // Launch arguments only: a standalone build never has autoStart (see README).
   effect(() => {
     const start = authConfig().autoStart;
     if (start) void signIn(start).catch(() => {});

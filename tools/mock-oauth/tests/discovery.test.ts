@@ -17,7 +17,6 @@ describe("OIDC discovery documents", () => {
         expect(doc.id_token_signing_alg_values_supported).toContain("RS256");
         expect(doc.code_challenge_methods_supported).toContain("S256");
 
-        // every advertised endpoint answers (not 404)
         const checks: Array<Promise<unknown>> = [];
         for (const field of ["authorization_endpoint", "token_endpoint", "userinfo_endpoint", "jwks_uri"]) {
           if (!doc[field]) continue;

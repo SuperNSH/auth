@@ -1,8 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import { get, postForm, url, withMock } from "./helpers.ts";
 
-// Web demos run on a different loopback port than the mock; every response must
-// be CORS-open or the browser blocks the token exchange and JWKS fetch.
 describe("CORS: loopback web clients can complete the loop", () => {
   test("OPTIONS preflight to a token route is 204 with wildcard ACAO", async () => {
     await withMock(async (m) => {

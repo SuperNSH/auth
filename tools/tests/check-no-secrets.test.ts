@@ -8,8 +8,6 @@ const scanner = fileURLToPath(new URL("../check-no-secrets.mjs", import.meta.url
 const toolsDir = fileURLToPath(new URL("..", import.meta.url));
 const tempRoots: string[] = [];
 
-// planted-secret scratch repos live under tools/ per the task contract; the
-// scanner's default root never scans tools/, so these cannot self-trigger.
 function makeTempRepo(): string {
   const root = mkdtempSync(join(toolsDir, ".tmp-nsh-secrets-"));
   tempRoots.push(root);
@@ -21,7 +19,6 @@ function runScanner(root: string) {
   return { code: res.status, stdout: res.stdout, stderr: res.stderr };
 }
 
-// planted secret formats that must trip the gate
 const REAL_CLIENT_SECRET = `client_secret: "GyaR4skR3alL00kingCredentialValue1"`;
 const REAL_GOOGLE_CLIENT_ID = "482155163272-8f7abcde1234567890abcdef12345678.apps.googleusercontent.com";
 const REAL_GH_TOKEN = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB";
@@ -64,7 +61,6 @@ describe("check-no-secrets smoke gate", () => {
   });
 
   test("a real-looking google-services.json in example build output fails; the same fake-marked file under fixtures/ passes", () => {
-    // no pattern-recognizable token inside: the FILENAME rule is what must catch it
     const realish = JSON.stringify({
       project_info: { project_number: "482155163272", project_id: "real-prod-app" },
       client: [{ client_info: { mobilesdk_app_id: "1:482155163272:android:abc123" } }],
@@ -102,22 +98,17 @@ describe("check-no-secrets smoke gate", () => {
 
   test("SPM checkouts (examples/**/build/derived/SourcePackages) are skipped; the same secret in project-authored trees still fails", () => {
     const root = makeTempRepo();
-    // upstream-shaped false positives: an SDK test fixture with its own app secret
-    // and a sample-app plist with the vendor's client id, as checked out by Xcode
     const checkoutDir = join(root, "examples", "host-ios", "build", "derived", "SourcePackages", "checkouts", "facebook-ios-sdk", "FBSDKCoreKitTests");
     mkdirSync(checkoutDir, { recursive: true });
     writeFileSync(join(checkoutDir, "CrashObserverFixture.plist"), REAL_CLIENT_SECRET + "\n");
     writeFileSync(join(checkoutDir, "SignInSample-Info.plist"), `CLIENT_ID = ${REAL_GOOGLE_CLIENT_ID};\n`);
 
-    // control 1: derived build output authored by the project (the app bundle) stays scanned
     const appBundleDir = join(root, "examples", "host-ios", "build", "derived", "Build", "Products", "Host.app");
     mkdirSync(appBundleDir, { recursive: true });
     writeFileSync(join(appBundleDir, "auth-config.plist"), REAL_CLIENT_SECRET + "\n");
-    // control 2: a SourcePackages dir NOT under examples/**/build/derived stays scanned
     const localPackagesDir = join(root, "examples", "host-ios", "SourcePackages", "checkouts", "our-kit");
     mkdirSync(localPackagesDir, { recursive: true });
     writeFileSync(join(localPackagesDir, "config.plist"), REAL_CLIENT_SECRET + "\n");
-    // control 3: example source stays scanned
     const srcDir = join(root, "examples", "host-ios", "Host", "src");
     mkdirSync(srcDir, { recursive: true });
     writeFileSync(join(srcDir, "config.ts"), REAL_CLIENT_SECRET + "\n");
@@ -158,13 +149,12 @@ describe("check-no-secrets smoke gate", () => {
     const root = makeTempRepo();
     const assetDir = join(root, "packages", "app", "assets");
     mkdirSync(assetDir, { recursive: true });
-    // PNG magic followed by an embedded plaintext secret: the binary skip keeps it quiet
     const png = Buffer.concat([
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]),
       Buffer.from("client_secret: 'GOCSPX-embeddedinbinary99'"),
     ]);
     writeFileSync(join(assetDir, "icon.png"), png);
-    writeFileSync(join(assetDir, "notes.txt"), "client_secret: 'GOCSPX-purelytextualhit12'"); // not fake-marked -> hit
+    writeFileSync(join(assetDir, "notes.txt"), "client_secret: 'GOCSPX-purelytextualhit12'");
     const res = runScanner(root);
     expect(res.code).toBe(1);
     expect(res.stderr).toContain("notes.txt");

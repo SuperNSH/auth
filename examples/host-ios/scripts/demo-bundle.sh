@@ -1,15 +1,7 @@
 #!/bin/sh
-# Builds the demo app (examples/demo) and places its bundle output into ./nsh,
-# the folder reference the app embeds. The command documented in
-# examples/demo/README.md wins when its README exists; otherwise the standard
-# `nsh build --release --out <dir>` from nsh's examples/embed-ios runs.
-# Stamp-based: a rebuild is skipped while the bundle is newer than the demo
-# sources. `--force` rebuilds (build-gate.sh always passes it).
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-# xcodebuild runs phases with a minimal PATH; Homebrew is not on it. The
-# upstream installer's ~/.nsh/bin comes first: Homebrew's nsh is still 0.4.0.
 export PATH="$HOME/.nsh/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 case "$(nsh --version 2>/dev/null)" in
     "nsh 0.8.0"*) ;;
@@ -30,9 +22,6 @@ if [ "$FORCE" -eq 0 ] && [ -f "$OUT_DIR/bundle.nshc" ]; then
     [ -z "$changed" ] && { echo "demo bundle up to date: $OUT_DIR"; exit 0; }
 fi
 
-# First `nsh build` line inside a fenced code block, joined across "\"
-# continuations. An embed build names an --out; a bare `nsh build` (a gates
-# example) only wins when no --out line exists.
 cmd=$(awk '
     /^```/ { inblock = !inblock; next }
     !inblock { next }
@@ -55,14 +44,12 @@ cmd_out=$(awk '
 [ -n "$cmd_out" ] && cmd=$cmd_out
 
 if [ -n "$cmd" ]; then
-    # Strip markdown dressing and an inline comment.
     cmd=$(printf '%s' "$cmd" | sed -E 's/`//g; s/^[[:space:]]*[-*>$[:space:]]+//; s/[[:space:]]+#[^#]*$//')
 fi
 
 copied_from=""
 if [ -n "$cmd" ]; then
     if printf '%s' "$cmd" | grep -q -- '--out'; then
-        # Verbatim documented command; its own --out target is copied into ./nsh.
         out=$(printf '%s' "$cmd" | sed -E 's/.*--out[[:space:]]+"?([^"[:space:]]+)"?.*/\1/')
         echo "demo-bundle: documented command: $cmd"
         (cd "$DEMO_DIR" && eval "$cmd")

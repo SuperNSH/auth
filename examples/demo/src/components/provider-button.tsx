@@ -1,6 +1,3 @@
-// One provider's sign-in button: brand colors, label and mark from the
-// providers table. The accessibility label stays the plain wording even with a
-// mark in front, so screen readers and tests hear one name.
 import { providerById, type ProviderId } from "../providers";
 import { ProviderMark } from "./provider-mark";
 import { Button } from "../ui/button";

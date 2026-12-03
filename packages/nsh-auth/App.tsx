@@ -1,5 +1,3 @@
-// Test harness for the nsh-auth core: every gate runs through these controls.
-// The styled demo UI lives in examples/demo; this surface stays plain on purpose.
 import { host, mount, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { createAuth, type ProviderId } from "./src";
@@ -34,8 +32,6 @@ const auth = createAuth({
 
 const callbackDraft = signal("");
 
-// Test hook: host.params.autoSignIn (providers, in order) starts unattended
-// sign-ins, autoSignInGapMs apart on the app's clock, so tests can race flows.
 const autoSignIn = host.params.autoSignIn;
 const autoSignInGap = host.params.autoSignInGapMs;
 if (Array.isArray(autoSignIn)) {
@@ -50,7 +46,6 @@ async function submitCallback(): Promise<void> {
   try {
     await auth.handleRedirect(callbackDraft());
   } catch {
-    // the error signal shows it
   }
   callbackDraft.set("");
 }
@@ -59,7 +54,6 @@ async function refreshEight(): Promise<void> {
   try {
     await Promise.all(Array.from({ length: 8 }, () => auth.refresh()));
   } catch {
-    // the error signal shows it
   }
 }
 

@@ -1,15 +1,9 @@
-// The contact email form: an nsh-form demo. The saved email shows as the
-// account screen's contact field — nothing more (the package's signIn has no
-// loginHint parameter yet; see the README).
 import { Text, View } from "nsh";
 import { createForm, inputProps } from "nsh-form";
 import { Input } from "../ui/input";
 import { Button } from "../ui/button";
 import { contact, setContact } from "../store";
 
-// Mirrors the old required()+email() rule pair: a malformed address is
-// refused on change (empty is not — clearing clears the error), and on
-// submit empty means required, malformed means invalid.
 function emailError(value: string): string | undefined {
   if (!value) return "Enter your email";
   if (!value.includes("@")) return "That is not an email";

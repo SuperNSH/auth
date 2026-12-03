@@ -1,7 +1,3 @@
-// The provider marks a hand-built button can draw honestly (see README's
-// "Button marks and their limits"): Microsoft's four squares are pure
-// geometry; Facebook's f and the X mark are letterform approximations until
-// the official assets ship. The rest draw nothing rather than fake a mark.
 import { Text, View } from "nsh";
 import type { ProviderId } from "../providers";
 

@@ -1,6 +1,5 @@
 import type { Session, SessionStore } from "./types";
 
-/** Holds the session in memory only: nothing survives the process. */
 export class MemoryStore implements SessionStore {
   private stored: Session | null = null;
 

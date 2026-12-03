@@ -5,7 +5,6 @@ export interface AuthorizeOptions {
   clientId: string;
   redirectUri: string;
   scopes: string[];
-  /** S256 challenge; omitted for providers without PKCE (Apple). */
   codeChallenge?: string;
   state: string;
   nonce?: string;

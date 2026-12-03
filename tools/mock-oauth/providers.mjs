@@ -1,7 +1,3 @@
-// Provider behavior catalog: real response shapes, quirks and error styles.
-// Sandboxing rule: every realm/issuer/token string says "nsh-sandbox"; only the
-// field names and value formats imitate the real providers.
-
 export const SANDBOX_EMAIL = "sandbox.user@nsh-auth.invalid";
 export const SANDBOX_NAME = "Sandbox User";
 
@@ -40,7 +36,6 @@ const REASON_TEXT = {
   redirect_required: ["invalid_request", "redirect_uri is required."],
 };
 
-// AADSTS codes for the Microsoft flavor (real code numbers, sandbox text).
 const AADSTS = {
   unknown_code: [70000, "The provided value for the authorization code is invalid."],
   expired_code: [70008, "The authorization code expired."],
@@ -83,12 +78,10 @@ function traceId() {
   return "nsh-sandbox-fbtrace-" + Math.random().toString(36).slice(2, 10);
 }
 
-// Builds a provider-shaped token-error body for a canonical sandbox reason.
 export function tokenErrorBody(prov, reason) {
   const suffix = ` (sandbox_reason: ${reason})`;
   switch (prov.errorStyle) {
     case "nested": {
-      // Facebook Graph API error envelope.
       const tokenReasons = ["unknown_refresh", "revoked_refresh", "refresh_reused", "fb_token_unknown"];
       const code = tokenReasons.includes(reason) ? 190 : reason === "invalid_request" || reason === "wrong_content_type" ? 100 : 400;
       return {
@@ -113,7 +106,6 @@ export function tokenErrorBody(prov, reason) {
       };
     }
     case "github": {
-      // GitHub reports token errors in-band with HTTP 200 (observed quirk).
       const refreshReasons = ["unknown_refresh", "revoked_refresh", "refresh_reused", "refresh_required"];
       const map = refreshReasons.includes(reason)
         ? ["bad_refresh_token", "The refresh token passed is incorrect or expired.", "https://docs.github.com/apps/oauth-apps/troubleshooting-oauth-app-errors/#bad-refresh-token"]
@@ -124,7 +116,6 @@ export function tokenErrorBody(prov, reason) {
       return flat;
     }
     case "terse": {
-      // Apple is terse but includes error_description on some codes; sandbox keeps it.
       const [error, text] = REASON_TEXT[reason] ?? REASON_TEXT.invalid_request;
       return { error, error_description: text + suffix };
     }
@@ -187,7 +178,6 @@ export const providers = {
         token_type: "Bearer",
       };
       if (ctx.idToken) body.id_token = ctx.idToken;
-      // Google omits refresh_token entirely when offline access was not granted.
       if (!ctx.refresh) delete body.refresh_token;
       return body;
     },
@@ -244,7 +234,7 @@ export const providers = {
     responseModes: ["query"],
     requiresState: false,
     allowCodeIdToken: false,
-    tokenMethods: ["POST", "GET"], // Graph accepts the token call as GET with query-string params
+    tokenMethods: ["POST", "GET"],
     formOnly: false,
     contentNegotiation: false,
     requireRedirectAtToken: false,
@@ -286,7 +276,7 @@ export const providers = {
     },
     unauthorized: {
       status: 400,
-      body: null, // built lazily in server.mjs to refresh fbtrace_id per response
+      body: null,
     },
     debugToken: true,
     discoveryDoc: null,
@@ -304,7 +294,7 @@ export const providers = {
     requiresState: false,
     allowCodeIdToken: false,
     tokenMethods: ["POST"],
-    formOnly: true, // Discord token endpoint rejects non-urlencoded bodies
+    formOnly: true,
     contentNegotiation: false,
     requireRedirectAtToken: false,
     requireClientSecret: false,
@@ -356,7 +346,7 @@ export const providers = {
     id: "github",
     realm: "nsh-auth sandbox (not GitHub)",
     errorStyle: "github",
-    errorStatus: 200, // quirk: token errors come back in-band with HTTP 200
+    errorStatus: 200,
     scopeSeparator: " ",
     defaultScope: "read:user",
     authorizeMode: "query",
@@ -365,7 +355,7 @@ export const providers = {
     allowCodeIdToken: false,
     tokenMethods: ["POST"],
     formOnly: false,
-    contentNegotiation: true, // form-urlencoded by default; Accept: application/json for JSON
+    contentNegotiation: true,
     requireRedirectAtToken: false,
     requireClientSecret: false,
     refreshKind: "refresh_token",
@@ -379,7 +369,7 @@ export const providers = {
     revokeSuccess: { status: 204, body: null },
     refreshIssuedWhen: ({ scopes }) => scopes.includes("offline_access"),
     idTokenIssuedWhen: () => false,
-    tokenExpiresIn: 28800, // only present alongside expiring-user-token refresh tokens
+    tokenExpiresIn: 28800,
     tokenBody: (ctx) => {
       const body = { access_token: ctx.access, token_type: "bearer", scope: ctx.scopesRaw };
       if (ctx.refresh) {
@@ -432,20 +422,20 @@ export const providers = {
     errorStatus: 400,
     scopeSeparator: " ",
     defaultScope: "name email",
-    authorizeMode: "form_post", // Apple delivers the callback as an auto-submitting form POST
+    authorizeMode: "form_post",
     responseModes: ["form_post", "query"],
-    requiresState: true, // Apple requires state on the web flow
+    requiresState: true,
     allowCodeIdToken: true,
     tokenMethods: ["POST"],
     formOnly: false,
     contentNegotiation: false,
     requireRedirectAtToken: true,
-    requireClientSecret: true, // Apple client_secret is a signed JWT; sandbox accepts any non-empty value
+    requireClientSecret: true,
     refreshKind: "refresh_token",
     routes: {
       authorize: "/apple/auth/authorize",
       token: "/apple/auth/token",
-      userinfo: null, // Apple has no userinfo endpoint; profile arrives in the callback `user` field
+      userinfo: null,
       revoke: "/apple/auth/revoke",
       jwks: "/apple/auth/keys",
     },
@@ -464,7 +454,6 @@ export const providers = {
     idTokenClaims: (ctx) => ({
       ...claimsBase("apple", ctx.base, ctx.clientId),
       sub: SANDBOX_PROFILE.apple.sub,
-      // Apple encodes these two as strings, unlike everyone else.
       email_verified: "true",
       is_private_email: "false",
       nonce_supported: true,
@@ -536,7 +525,7 @@ export const providers = {
     unauthorized: {
       status: 401,
       headers: { "WWW-Authenticate": 'Bearer error="invalid_token", error_description="nsh-auth sandbox (not Microsoft): access token is invalid (sandbox_reason: invalid_token)"' },
-      body: null, // real Graph replies 401 with an empty body and the WWW-Authenticate header
+      body: null,
     },
     discoveryDoc: (base, r, tenant) => ({
       issuer: `${base}/microsoft/${tenant ?? "common"}`,
@@ -564,14 +553,14 @@ export const providers = {
     defaultScope: "tweet.read users.read offline.access",
     authorizeMode: "query",
     responseModes: ["query"],
-    requiresState: true, // X requires state, up to 500 chars
+    requiresState: true,
     allowCodeIdToken: false,
     tokenMethods: ["POST"],
     formOnly: false,
     contentNegotiation: false,
     requireRedirectAtToken: true,
     requireClientSecret: false,
-    refreshNeedsClientId: true, // public clients must repeat client_id on refresh
+    refreshNeedsClientId: true,
     refreshKind: "refresh_token",
     routes: {
       authorize: "/x/i/oauth2/authorize",
@@ -715,7 +704,7 @@ export const providers = {
     revokeMethods: ["POST", "GET"],
     revokeSuccess: { status: 200, body: null },
     refreshIssuedWhen: () => true,
-    idTokenIssuedWhen: () => true, // convenience: the plain mock provider always issues an id_token
+    idTokenIssuedWhen: () => true,
     tokenExpiresIn: 3600,
     tokenBody: (ctx) => {
       const body = {
@@ -765,8 +754,6 @@ export const providers = {
   },
 };
 
-// Apple's web callback carries the scripted user's profile in the `user` field,
-// first grant only in reality; the sandbox always includes it.
 export const APPLE_USER_FIELD = JSON.stringify({
   name: { firstName: SANDBOX_PROFILE.apple.firstName, lastName: SANDBOX_PROFILE.apple.lastName },
   email: SANDBOX_EMAIL,

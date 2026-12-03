@@ -25,7 +25,6 @@ describe("token response shape per provider", () => {
       expect(flow.token.body.expires_in).toBe(5183944);
       expect(flow.token.body.id_token).toBeUndefined();
 
-      // Real Facebook lets the whole token call ride the query string.
       const second = await authorizeOnly(m);
       const viaQuery = await fetch(
         `${m.base}/facebook/v21.0/oauth/access_token?code=${second.code}&code_verifier=${second.verifier}&client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(REDIRECT)}`,
@@ -52,13 +51,12 @@ describe("token response shape per provider", () => {
       expect(b.expires_in).toBe(604800);
       expect(b.scope).toBe("identify email");
       expect(b.refresh_token).toMatch(/^nsh-sandbox-discord-rt-/);
-      expect(b.id_token).toBeUndefined(); // Discord has no OIDC id_token
+      expect(b.id_token).toBeUndefined();
     });
   });
 
   test("github: form-encoded by default, JSON with Accept, bearer, no refresh without offline_access", async () => {
     await withMock(async (m) => {
-      // default Accept: form-urlencoded body (the real GitHub default)
       const { code, verifier } = await authorizeOnly(m, "github");
       const formRes = await postForm(url(m, "github", "token"), { code, code_verifier: verifier });
       expect(formRes.status).toBe(200);
@@ -69,7 +67,6 @@ describe("token response shape per provider", () => {
       expect(form.get("scope")).toBe("read:user");
       expect(form.get("refresh_token")).toBeNull();
 
-      // Accept: application/json → JSON body
       const jsonFlow = await fullFlow(m, "github");
       expect(jsonFlow.token.body.access_token).toMatch(/^gho_nshsandbox/);
       expect(jsonFlow.token.body.token_type).toBe("bearer");
@@ -96,7 +93,7 @@ describe("token response shape per provider", () => {
       expect(b.expires_in).toBe(3600);
       expect(b.refresh_token).toMatch(/^nsh-sandbox-apple-rt-/);
       expect(b.id_token).toMatch(/^eyJ/);
-      expect(b.scope).toBeUndefined(); // Apple omits scope from the token response
+      expect(b.scope).toBeUndefined();
     });
   });
 
@@ -112,7 +109,7 @@ describe("token response shape per provider", () => {
       expect(b.id_token).toMatch(/^eyJ/);
 
       const noOffline = await fullFlow(m, "microsoft", { scope: "openid profile email" });
-      expect(noOffline.token.body.refresh_token).toBeUndefined(); // no offline_access, no refresh token
+      expect(noOffline.token.body.refresh_token).toBeUndefined();
     });
   });
 

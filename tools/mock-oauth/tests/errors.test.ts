@@ -18,7 +18,7 @@ describe("expired codes (120s TTL, forced via /__control)", () => {
       const cb = await authorizeOnly(m, "github");
       await control(m, { expireCodes: true });
       const t = await postForm(url(m, "github", "token"), { code: cb.code }, { accept: "application/json" });
-      expect(t.status).toBe(200); // real GitHub reports token errors with 200
+      expect(t.status).toBe(200);
       expect(t.body.error).toBe("bad_verification_code");
       expect(t.body.error_description).toContain("expired_code");
     });
@@ -51,8 +51,6 @@ describe("expired codes (120s TTL, forced via /__control)", () => {
     });
   });
 
-  // Consumers classify expired codes from invalid_grant + /expired/i description;
-  // the wire error code must never be a bare "expired_code".
   for (const prov of ["discord", "x", "oidc", "mock"]) {
     test(`${prov}: invalid_grant with expired-saying description`, async () => {
       await withMock(async (m) => {
@@ -77,7 +75,7 @@ describe("expired codes (120s TTL, forced via /__control)", () => {
       });
       expect(t.status).toBe(400);
       expect(t.body.error).toBe("invalid_grant");
-      expect(t.body.error_description).toContain("expired_code"); // not some other invalid_grant
+      expect(t.body.error_description).toContain("expired_code");
     });
   });
 });
@@ -120,7 +118,6 @@ describe("unknown and single-use codes", () => {
       });
       expect(refresh1.status).toBe(200);
       await postForm(url(m, "google", "token"), { code: flow.code, redirect_uri: REDIRECT, code_verifier: flow.verifier! });
-      // the rotated refresh token from before the replay is now dead too
       const refresh2 = await postForm(url(m, "google", "token"), {
         grant_type: "refresh_token", refresh_token: refresh1.body.refresh_token,
       });

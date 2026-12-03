@@ -1,7 +1,3 @@
-//! Refresh: session update, rotation semantics, single-flight under
-//! parallel callers, the revoked-grant sign-out, and which failures are
-//! transient enough to retry.
-
 mod common;
 
 use common::{arm_token, callback, mock_config, query_pair, setup, sign_in};
@@ -27,14 +23,11 @@ async fn refresh_updates_the_session_and_the_store() {
     assert_eq!(session.access_token, "at-2");
     assert_eq!(session.refresh_token.as_deref(), Some("rt-2"));
     assert_eq!(session.expires_at, common::NOW_MS + 3_600_000);
-    // The response carries no id token: the previous one is kept.
     assert!(session.id_token.is_some());
     assert_eq!(setup.auth.session.get_untracked().as_ref(), Some(&session));
     assert_eq!(setup.store.load("mock").unwrap().as_ref(), Some(&session));
     assert_eq!(setup.auth.status.get_untracked(), AuthStatus::SignedIn);
 
-    // The refresh request is a public-client request: the grant, the token
-    // and the client id, and nothing else.
     let body = setup.mock.requests("/token")[1].body.clone();
     assert!(body.contains("grant_type=refresh_token"), "{body}");
     assert!(body.contains("refresh_token=rt-1"), "{body}");
@@ -110,13 +103,10 @@ async fn revoked_refresh_token_signs_out() {
     );
 }
 
-/// RFC 6749 §5.1/§6: rotation is optional, so a refresh response may omit
-/// `refresh_token`. Dropping the previous token there strands the session
-/// (AppAuth-iOS keeps it, OIDAuthState.m:400-402).
 #[tokio::test]
 async fn refresh_omitting_refresh_token_keeps_the_previous_one() {
     let setup = setup(mock_config);
-    sign_in(&setup).await; // rt-1
+    sign_in(&setup).await;
     setup.mock.set(
         "/token",
         200,
@@ -130,7 +120,6 @@ async fn refresh_omitting_refresh_token_keeps_the_previous_one() {
     let stored = setup.store.load("mock").unwrap().expect("stored session");
     assert_eq!(stored.refresh_token.as_deref(), Some("rt-1"));
 
-    // The kept token still refreshes: the session is not stranded.
     setup.mock.set(
         "/token",
         200,
@@ -152,7 +141,6 @@ async fn refresh_without_a_session_or_token_fails_cleanly() {
     let error = setup.auth.refresh().await.expect_err("no session");
     assert!(matches!(error, AuthError::Unknown(message) if message.contains("no session")));
 
-    // GitHub issues no refresh token; a session without one cannot refresh.
     let session = Session {
         provider: ProviderId::Github,
         access_token: "gh".to_owned(),
@@ -166,9 +154,6 @@ async fn refresh_without_a_session_or_token_fails_cleanly() {
     assert!(matches!(error, AuthError::Unknown(message) if message.contains("refresh token")));
 }
 
-/// The app signs in again while an older refresh hangs: the new session owns
-/// the signals and the store from then on. The token endpoint moves to
-/// /token2 so the hanging /token request cannot answer the fresh sign-in.
 async fn re_sign_in(setup: &common::Setup, access_token: &str, refresh_token: &str) -> Session {
     let mut config = mock_config(&setup.mock);
     config.token_url = setup.mock.url("/token2");
@@ -193,8 +178,6 @@ async fn re_sign_in(setup: &common::Setup, access_token: &str, refresh_token: &s
         .expect("second sign in")
 }
 
-/// Polls `future` to readiness, giving slow mock responses time to land;
-/// `None` after a deadline, so a bug fails instead of hanging the suite.
 fn poll_until_ready<F: Future>(mut future: Pin<&mut F>, cx: &mut Context<'_>) -> Option<F::Output> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -211,10 +194,8 @@ fn poll_until_ready<F: Future>(mut future: Pin<&mut F>, cx: &mut Context<'_>) ->
 #[tokio::test]
 async fn an_orphaned_flight_is_not_joined_by_a_newer_session() {
     let setup = setup(mock_config);
-    sign_in(&setup).await; // rt-1
+    sign_in(&setup).await;
 
-    // Start refreshing rt-1 against a slow token endpoint, then abandon the
-    // caller: the flight stays in the slot, orphaned.
     setup.mock.set(
         "/token",
         200,
@@ -233,8 +214,6 @@ async fn an_orphaned_flight_is_not_joined_by_a_newer_session() {
     let fresh = re_sign_in(&setup, "at-9", "rt-9").await;
     assert_eq!(setup.auth.session.get_untracked().as_ref(), Some(&fresh));
 
-    // The newer session's refresh must start its own flight, not join the
-    // orphaned rt-1 one and publish its stale answer.
     arm_token(&setup.mock, "/token2", "at-10", Some("rt-10"), None);
     let session = setup.auth.refresh().await.expect("refresh the new session");
     assert_eq!(session.access_token, "at-10");
@@ -251,10 +230,8 @@ async fn an_orphaned_flight_is_not_joined_by_a_newer_session() {
 #[tokio::test]
 async fn a_stale_refresh_answer_is_not_applied_over_a_newer_session() {
     let setup = setup(mock_config);
-    sign_in(&setup).await; // rt-1
+    sign_in(&setup).await;
 
-    // A refresh of rt-1 that lands after the app has already signed in
-    // again: its answer goes to its caller only, never to the signals.
     setup.mock.set(
         "/token",
         200,
@@ -276,9 +253,6 @@ async fn a_stale_refresh_answer_is_not_applied_over_a_newer_session() {
     assert_eq!(setup.store.load("mock").unwrap().as_ref(), Some(&fresh));
 }
 
-/// Transient and fatal failures answer differently (AppAuth-iOS
-/// OIDAuthStateErrorDelegate): a 5xx is worth retrying with the session
-/// intact, a revoked grant is not.
 #[test]
 fn retryability_classifies_transient_and_fatal_errors() {
     for transient in [
@@ -293,7 +267,6 @@ fn retryability_classifies_transient_and_fatal_errors() {
         AuthError::NonceMismatch,
         AuthError::ExpiredCode,
         AuthError::InvalidGrant,
-        // A broker's 4xx refusal is fatal; its 5xx arrives as ServerError.
         AuthError::BrokerError("broker returned status 401".to_owned()),
         AuthError::StoreError("disk full".to_owned()),
         AuthError::NoLauncher,
@@ -307,8 +280,6 @@ fn retryability_classifies_transient_and_fatal_errors() {
 async fn a_server_error_during_refresh_is_transient_and_keeps_the_session() {
     let setup = setup(mock_config);
     sign_in(&setup).await;
-    // A plain-text 503: the status, not a JSON error code, is what makes
-    // this transient.
     setup.mock.set("/token", 503, "backend on fire".to_owned());
 
     let error = setup
@@ -319,12 +290,9 @@ async fn a_server_error_during_refresh_is_transient_and_keeps_the_session() {
 
     assert!(matches!(error, AuthError::ServerError(_)), "{error:?}");
     assert!(error.is_retryable());
-    // Status only, never the server-controlled body: it flows into the
-    // error signal and host logs (the TS core reports status only).
     let message = format!("{error}");
     assert!(message.contains("503"), "{message}");
     assert!(!message.contains("backend on fire"), "{message}");
-    // Transient: the session, the store and the status stay as they were.
     let session = setup.auth.session.get_untracked().expect("session intact");
     assert_eq!(session.access_token, "at-1");
     assert_eq!(
@@ -333,7 +301,6 @@ async fn a_server_error_during_refresh_is_transient_and_keeps_the_session() {
     );
     assert_eq!(setup.auth.status.get_untracked(), AuthStatus::SignedIn);
 
-    // The retry after the server recovers still works.
     setup.mock.set(
         "/token",
         200,
@@ -347,7 +314,6 @@ async fn a_server_error_during_refresh_is_transient_and_keeps_the_session() {
 async fn a_network_failure_during_refresh_is_transient() {
     let setup = setup(mock_config);
     sign_in(&setup).await;
-    // A port with nothing listening: the connection itself fails.
     let dead = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = dead.local_addr().unwrap().port();
     drop(dead);

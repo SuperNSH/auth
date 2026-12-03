@@ -1,7 +1,5 @@
 import { generateKeyPairSync, createSign, createHash } from "node:crypto";
 
-// One RSA keypair per boot: id_tokens are only verifiable against the JWKS of the
-// live server, so a restart intentionally invalidates previously issued tokens.
 export function createKeyMaterial() {
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const spki = publicKey.export({ type: "spki", format: "der" });

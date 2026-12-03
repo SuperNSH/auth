@@ -1,9 +1,3 @@
-//! Headless checks of the launcher screen: it renders, the loopback origin
-//! is shown, and a bad `--provider` value is reported instead of opened.
-//! No test presses a provider button — that would open a real browser.
-//! The sign-out press goes to a loopback mock provider only: no real
-//! network, no real account.
-
 use std::future::Future;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -59,7 +53,6 @@ fn the_screen_offers_the_providers_over_a_loopback_listener() -> Result<(), Stri
     app.wait_for("Continue with Google")?;
     assert!(app.screen().shows("Continue with GitHub"));
     assert!(app.screen().shows("Mock provider"));
-    // The bound port is OS-assigned, so the prefix is what a test can know.
     let texts = app.screen().texts();
     assert!(
         texts
@@ -80,8 +73,6 @@ fn an_unknown_provider_argument_is_reported_not_opened() -> Result<(), String> {
     Ok(())
 }
 
-/// The store and options the sign-out screen's launcher is built from,
-/// armed by the test before the engine starts (the component runs elsewhere).
 static SIGN_OUT_FIXTURE: Mutex<Option<(Arc<MemoryStore>, Options)>> = Mutex::new(None);
 
 #[component]
@@ -97,12 +88,8 @@ fn SignedInScreen() -> impl IntoElement {
     )
 }
 
-/// Generous because the machine may be busy; a working revoke lands in
-/// milliseconds on loopback.
 const REVOKE_WINDOW: Duration = Duration::from_secs(10);
 
-/// A loopback stand-in for the mock provider: it records what reaches its
-/// revoke endpoint. 127.0.0.1 only — no real network is involved.
 struct MockRevoke {
     base: String,
     revokes: Arc<Mutex<Vec<String>>>,
@@ -114,7 +101,6 @@ impl MockRevoke {
         let port = listener.local_addr().expect("the mock address").port();
         let revokes = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&revokes);
-        // Serves until the test process ends; the launcher makes one request.
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { break };
@@ -197,8 +183,6 @@ fn read_request(stream: &mut TcpStream) -> Option<(String, String)> {
     Some((path, text[header_end + 4..].to_owned()))
 }
 
-/// Pends once, then a timer thread wakes the task's waker: a future that
-/// needs a second poll, with no tokio involved.
 fn later(after: Duration) -> impl Future<Output = ()> {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::task::Waker;
@@ -233,15 +217,9 @@ fn later(after: Duration) -> impl Future<Output = ()> {
     }
 }
 
-/// The test transport: plain HTTP over loopback sockets, inline in the
-/// future — the core crate's `LoopbackHttp` pattern without
-/// `spawn_blocking` (not a dependency here); a loopback round trip is
-/// brief enough to block the engine thread for.
 struct LoopbackHttp;
 
 impl LoopbackHttp {
-    /// The pairs are token-shaped (no reserved characters), so joining is
-    /// the form encoding this test needs.
     fn form(pairs: &[(&str, String)]) -> String {
         pairs
             .iter()
@@ -250,7 +228,6 @@ impl LoopbackHttp {
             .join("&")
     }
 
-    /// `http://127.0.0.1:port/...` only; there is nowhere else to reach.
     fn send(
         method: &str,
         url: &str,
@@ -319,8 +296,6 @@ impl Http for LoopbackHttp {
     ) -> BoxFuture<'a, Result<HttpReply, AuthError>> {
         let content = Self::form(form);
         Box::pin(async move {
-            // A real transport needs several polls (one per await): pend
-            // once, so the test fails if the task dies with the button.
             later(Duration::from_millis(50)).await;
             Self::send(
                 "POST",
@@ -360,14 +335,10 @@ impl Http for LoopbackHttp {
     }
 }
 
-/// Pressing Sign out unmounts the button, ending the run that made its
-/// listener; the revoke, which needs several polls, must survive that.
 #[test]
 fn the_sign_out_revoke_reaches_the_provider_mock() -> Result<(), String> {
     let mock = MockRevoke::start();
     let store = Arc::new(MemoryStore::new());
-    // What an app restart looks like: a persisted session the launcher
-    // restores at connect, so the screen offers Sign out.
     store
         .save(
             "mock",
@@ -407,31 +378,14 @@ fn the_sign_out_revoke_reaches_the_provider_mock() -> Result<(), String> {
         "revokes the refresh token: {}",
         mock.first_body()
     );
-    // The local half stands too: the button goes, the status resets, the
-    // store is cleared — and only then can the revoke be observed.
     app.wait_for_gone("Sign out", REVOKE_WINDOW)?;
     assert!(app.screen().shows("Signed out"));
     assert_eq!(store.load("mock").expect("the store reads"), None);
     Ok(())
 }
 
-// --- The full mock flow through the selected transport ----------------------
-//
-// Phase 2 reported (docs/upstream-issues.md): a token flow's ReqwestHttp
-// future never progressed under nsh-test-style headless runs. These tests run
-// the complete loop — authorize URL, redirect through the real loopback
-// callback server, exchange, userinfo, session — through the transport
-// `--transport` selects, against an in-test loopback mock. On 2026-11-07 the
-// reqwest leg of the loop completes here, so the stall does not reproduce
-// under this harness; the reqwest test stands as the probe that fails the
-// deadline if it ever comes back. Loopback only: every URL is 127.0.0.1,
-// nothing real is ever contacted.
-
-/// Generous because the machine may be busy; a working loop lands in
-/// milliseconds.
 const FLOW_WINDOW: Duration = Duration::from_secs(30);
 
-/// One request the mock provider saw.
 #[derive(Clone)]
 struct RecordedRequest {
     method: String,
@@ -441,9 +395,6 @@ struct RecordedRequest {
     body: String,
 }
 
-/// The loopback stand-in for the mock provider: the authorize, token,
-/// userinfo and revoke endpoints in the provider shapes the crate expects,
-/// plus the recordings the wire assertions read back.
 struct MockProvider {
     base: String,
     requests: Arc<Mutex<Vec<RecordedRequest>>>,
@@ -492,8 +443,6 @@ fn serve_mock(stream: &mut TcpStream, recorded: &Mutex<Vec<RecordedRequest>>) {
             .map(str::to_owned)
     };
     match (request.method.as_str(), request.path.as_str()) {
-        // The provider leg of the browser round trip: echo `state`, send the
-        // code back to the registered redirect, as a real provider would.
         ("GET", "/mock/authorize") => {
             let state = query_param(&request.query, "state").unwrap_or_default();
             let redirect_uri = query_param(&request.query, "redirect_uri")
@@ -572,8 +521,6 @@ fn read_mock_request(stream: &mut TcpStream) -> Option<RecordedRequest> {
         Some((path, query)) => (path.to_owned(), query.to_owned()),
         None => (target.to_owned(), String::new()),
     };
-    // The header NAME is matched case-insensitively; the VALUE keeps its
-    // case — "Bearer" must not read back as "bearer".
     let authorization = text[..header_end].lines().find_map(|line| {
         let (name, value) = line.split_once(':')?;
         name.trim()
@@ -589,7 +536,6 @@ fn read_mock_request(stream: &mut TcpStream) -> Option<RecordedRequest> {
     })
 }
 
-/// The first `name` pair of a raw query string, percent-encoded as received.
 fn query_param(query: &str, name: &str) -> Option<String> {
     query
         .split('&')
@@ -597,8 +543,6 @@ fn query_param(query: &str, name: &str) -> Option<String> {
         .map(|(_, value)| value.to_owned())
 }
 
-/// Form-urlencoded decoding: `%XX` and `+`, which is how the crate
-/// serializes the authorize URL's query.
 fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -633,11 +577,8 @@ fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// One raw loopback response: status, headers, body.
 type LoopbackResponse = (u16, Vec<(String, String)>, String);
 
-/// One raw loopback GET: status, headers, body. Refuses anything that is not
-/// `http://127.0.0.1:<port>/...` — the test browser reaches loopback only.
 fn loopback_get(url: &str) -> Result<LoopbackResponse, String> {
     let rest = url
         .strip_prefix("http://")
@@ -684,9 +625,6 @@ fn loopback_get(url: &str) -> Result<LoopbackResponse, String> {
     Ok((status, headers, body))
 }
 
-/// Plays the browser: GET the authorize URL and follow its redirect to the
-/// loopback callback. The only stand-in for the system browser — everything
-/// after it is the launcher's real flow.
 fn browser_opener() -> Opener {
     Arc::new(|url: &str| {
         let (status, headers, _body) = loopback_get(url)?;
@@ -708,8 +646,6 @@ fn browser_opener() -> Opener {
     })
 }
 
-/// The store and options the flow screens' launchers are built from, armed
-/// by each test before the engine starts (the component runs elsewhere).
 #[derive(Clone)]
 struct FlowFixture {
     store: Arc<MemoryStore>,
@@ -758,9 +694,6 @@ fn ReqwestFlowScreen() -> impl IntoElement {
     flow_screen(&FLOW_REQWEST_FIXTURE)
 }
 
-/// The engine runs with a real network stack behind the platform fetch, so
-/// the exchange reaches the loopback mock; every URL the flow builds is
-/// 127.0.0.1.
 fn start_with_loopback_network<C: Component>() -> Result<Headless, String>
 where
     C::Props: Default,
@@ -777,9 +710,6 @@ fn flow_requests(mock: &MockProvider, path: &str) -> Vec<RecordedRequest> {
         .collect()
 }
 
-/// THE regression test for the phase-2 finding: the full mock flow —
-/// authorize, exchange, userinfo, session — completes through the platform
-/// transport inside the headless engine, where ReqwestHttp's future stalls.
 #[test]
 fn the_mock_flow_completes_through_the_platform_transport() -> Result<(), String> {
     let _ = env_logger::try_init();
@@ -800,8 +730,6 @@ fn the_mock_flow_completes_through_the_platform_transport() -> Result<(), String
             )
         })?;
 
-    // The wire: the exchange POSTed the code with PKCE, and userinfo rode on
-    // the exchanged access token.
     let token_posts = flow_requests(&mock, "/mock/token");
     let body = token_posts
         .first()
@@ -825,8 +753,6 @@ fn the_mock_flow_completes_through_the_platform_transport() -> Result<(), String
         Some("Bearer at-nsh-http")
     );
 
-    // The outcome: session restored to the screen and the store, tokens kept
-    // off the screen.
     assert!(
         app.screen()
             .texts()
@@ -853,11 +779,6 @@ fn the_mock_flow_completes_through_the_platform_transport() -> Result<(), String
     Ok(())
 }
 
-/// The `--transport reqwest` escape hatch kept working: the same full loop
-/// as the platform-transport test, on the crate's reqwest client. It doubles
-/// as the phase-2 stall probe — that finding was reqwest's future never
-/// progressing inside the engine-spawned flow task, which would fail this
-/// deadline (seen in phase 2's own runs; not reproduced here on 2026-11-07).
 #[test]
 fn the_reqwest_escape_hatch_also_completes_the_mock_flow() -> Result<(), String> {
     let _ = env_logger::try_init();
@@ -876,8 +797,6 @@ fn the_reqwest_escape_hatch_also_completes_the_mock_flow() -> Result<(), String>
                     .collect::<Vec<_>>()
             )
         })?;
-    // A pass must be a full loop, not a lucky frame: the exchange and
-    // userinfo hit the mock and the session persisted.
     let session = store
         .load("mock")
         .expect("the store reads")

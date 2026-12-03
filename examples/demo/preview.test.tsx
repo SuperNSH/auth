@@ -1,12 +1,7 @@
-// Tests for the demo's own UI pieces (providers table, email form, userinfo
-// query, claims readout) through the preview entry, with no nsh-auth import:
-// they run whether or not the sibling package is complete.
 import { expect, open, test } from "nsh/test";
 import { claimsToRows } from "./src/ui/claims-table";
 import { MOCK_BASE_URL, PREVIEW_CLAIMS, PREVIEW_USERINFO_URL } from "./src/dev/fixtures";
 
-// The preview entry lives at the package root: the theme tokens come from the
-// nsh.json next to the entry, so an entry deeper down loses them (0.4.0).
 const PREVIEW = "./preview.tsx";
 
 const ALL_LABELS = [
@@ -72,7 +67,6 @@ test("userinfo renders through the query, with the bearer token sent", async () 
       },
     },
   });
-  // "Preview User" is also a claim in the static table, so it proves nothing about the cards.
   await app.waitUntil(() => !app.shows("text:Loading profile…"));
   expect(app.count("text:preview@example.com")).toBeGreaterThan(1);
   const request = app.requests().find((entry) => entry.url === PREVIEW_USERINFO_URL);
@@ -102,7 +96,6 @@ test("switching the provider realm reloads the profile, not the cache", async ()
   await app.waitFor("id:realm-switch >> text:Mock User");
   await app.press("id:switch-realm");
   await app.waitFor("id:realm-switch >> text:OIDC User");
-  // The probe's own card swapped; the stale realm's profile did not linger.
   expect(app.shows("id:realm-switch >> text:Mock User")).toBe(false);
   const loads = app
     .requests()

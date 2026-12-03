@@ -8,7 +8,6 @@ export type Mock = Awaited<ReturnType<typeof startMock>>;
 export const REDIRECT = "http://127.0.0.1:9/callback";
 export const CLIENT_ID = "nsh-auth-sandbox-client";
 
-// One server per test; close() destroys keep-alive sockets so bun test exits cleanly.
 export async function withMock(fn: (m: Mock) => Promise<void> | void) {
   const m = await startMock({ port: 0 });
   try {
@@ -73,7 +72,6 @@ export interface Callback {
   html: string | null;
 }
 
-// Follows the authorize response into callback params for every response mode.
 export async function authorize(m: Mock, prov: string, params: Record<string, string>): Promise<Callback> {
   const res = await get(url(m, prov, "authorize", params));
   if (res.status === 302 && res.location) {
@@ -105,7 +103,6 @@ export interface Flow {
   verifier?: string;
 }
 
-// Happy-path authorize + token exchange with PKCE, honoring Apple's client_secret and form_post.
 export async function fullFlow(
   m: Mock,
   prov: string,
@@ -124,7 +121,6 @@ export async function fullFlow(
     code_challenge_method: method,
     ...authorizeParams,
   });
-  // Apple delivers form_post (200 + HTML form); everyone else 302-redirects.
   expect(callback.params.code).toBeTruthy();
   const extra: Record<string, string> = { client_id: CLIENT_ID, redirect_uri: REDIRECT, code_verifier: verifier ?? "" };
   if (prov === "apple") extra.client_secret = "nsh-sandbox-apple-secret";
@@ -132,11 +128,10 @@ export async function fullFlow(
     code: callback.params.code,
     ...extra,
     ...tokenParams,
-  }, { accept: "application/json" }); // GitHub needs this to answer JSON; everyone else ignores it
+  }, { accept: "application/json" });
   return { code: callback.params.code, callback, token, verifier };
 }
 
-// Authorize-only happy path with PKCE bound; returns the code and verifier for custom exchange styles.
 export async function authorizeOnly(m: Mock, prov = "facebook", opts: { scope?: string; pkce?: boolean } = {}) {
   const method = "S256" as const;
   const { verifier, challenge } = pkce();
@@ -156,7 +151,6 @@ export async function authorizeOnly(m: Mock, prov = "facebook", opts: { scope?: 
   return { code: callback.params.code, verifier, callback };
 }
 
-// Decodes a JWT payload without verifying (verification tests live in jwt.test.ts).
 export function decodeJwt(jwt: string): { header: any; claims: any } {
   const [h, p] = jwt.split(".");
   return {

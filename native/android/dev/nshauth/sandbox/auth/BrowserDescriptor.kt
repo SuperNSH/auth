@@ -26,32 +26,13 @@ import android.util.Base64
 import java.security.MessageDigest
 import java.security.NoSuchAlgorithmException
 
-/**
- * Represents a browser that may be used for an authorization flow.
- */
 data class BrowserDescriptor(
-    /** The package name of the browser app. */
     val packageName: String,
-    /**
-     * The set of [Signature signatures] of the browser app, hashed with SHA-512
-     * and Base64 URL-safe encoded. Unused by the matcher below (we adopt
-     * upstream's allow-all matcher, not the version catalogue), kept because the
-     * descriptor's equality and its consumers' contract include it.
-     */
     val signatureHashes: Set<String>,
-    /** The version string of the browser app. */
     val version: String?,
-    /** Whether it is intended that the browser will be used via a custom tab. */
     val useCustomTab: Boolean,
 ) {
-    /**
-     * Creates a description of a browser from a [PackageInfo] object returned from the
-     * [android.content.pm.PackageManager]. The object is expected to include the
-     * signatures of the app, which can be retrieved with the
-     * [android.content.pm.PackageManager#GET_SIGNATURES GET_SIGNATURES] flag when
-     * calling [android.content.pm.PackageManager#getPackageInfo(String, int)].
-     */
-    @Suppress("DEPRECATION") // GET_SIGNATURES, as upstream
+    @Suppress("DEPRECATION")
     constructor(packageInfo: PackageInfo, useCustomTab: Boolean) : this(
         packageInfo.packageName,
         generateSignatureHashes(packageInfo.signatures ?: emptyArray()),
@@ -60,9 +41,6 @@ data class BrowserDescriptor(
     )
 
     companion object {
-        /**
-         * Generates a SHA-512 hash, Base64 url-safe encoded, from a [Signature].
-         */
         fun generateSignatureHash(signature: Signature): String = try {
             val digest = MessageDigest.getInstance(DIGEST_SHA_512)
             val hashBytes = digest.digest(signature.toByteArray())
@@ -71,10 +49,6 @@ data class BrowserDescriptor(
             throw IllegalStateException("Platform does not support$DIGEST_SHA_512 hashing")
         }
 
-        /**
-         * Generates a set of SHA-512, Base64 url-safe encoded signature hashes from the provided
-         * array of signatures.
-         */
         fun generateSignatureHashes(signatures: Array<Signature>): Set<String> =
             signatures.mapTo(HashSet()) { generateSignatureHash(it) }
 

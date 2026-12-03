@@ -39,18 +39,14 @@ internal class SecureStore(private val context: Context, private val file: File)
         return try {
             unseal(sealed)
         } catch (_: AEADBadTagException) {
-            // Wrong tag: tampered ciphertext, or the Keymaster key was replaced
-            // (device restore/wipe) and the data is unrecoverable. Drop the entry.
             dropEntry(key)
             null
         } catch (_: KeyPermanentlyInvalidatedException) {
             dropEntry(key)
             null
         }
-        // Any other KeyStore error is transient: propagate it rather than wipe auth.
     }
 
-    /** Deletes one entry, or the whole store when key is null. */
     fun clear(key: String?) {
         if (key == null) {
             file.delete()
@@ -59,7 +55,6 @@ internal class SecureStore(private val context: Context, private val file: File)
         dropEntry(key)
     }
 
-    /** Removes the entry when it exists, rewriting the store only then. */
     private fun dropEntry(key: String) {
         val entries = readEntries()
         if (entries.remove(key) != null) writeEntries(entries)
@@ -95,7 +90,6 @@ internal class SecureStore(private val context: Context, private val file: File)
 
     private fun seal(plaintext: String): Sealed {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        // The Keymaster key generates a fresh random IV for every seal.
         cipher.init(Cipher.ENCRYPT_MODE, key())
         return Sealed(cipher.iv, cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8)))
     }
@@ -114,14 +108,10 @@ internal class SecureStore(private val context: Context, private val file: File)
             null
         }
         if (existing is SecretKey) return existing
-        // First use, or an entry the device reset left unrecoverable: recreate the key.
         try {
             keyStore.deleteEntry(KEY_ALIAS)
         } catch (e: Exception) {
-            // the entry is already absent
         }
-        // A key already on the device keeps its original settings; regenerating it
-        // would orphan every sealed entry, so the flags below apply to fresh keys.
         val strongBox = isStrongBoxAvailable()
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         return try {
@@ -129,17 +119,12 @@ internal class SecureStore(private val context: Context, private val file: File)
             generator.generateKey()
         } catch (e: Exception) {
             if (!strongBox) throw e
-            // Some devices advertise StrongBox yet fail generation: fall back to the TEE.
             Log.w(TAG, "StrongBox key generation failed; retrying without StrongBox", e)
             generator.init(spec(false))
             generator.generateKey()
         }
     }
 
-    /**
-     * The key is unusable while the device is locked; a use attempt while locked
-     * fails transiently, which [load] propagates instead of wiping the store.
-     */
     private fun spec(useStrongBox: Boolean): KeyGenParameterSpec =
         KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)

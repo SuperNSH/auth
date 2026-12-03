@@ -31,7 +31,6 @@ describe("id_token is a real RS256 JWT verifiable against the served JWKS", () =
   for (const prov of Object.keys(ISSUERS)) {
     test(`${prov}: signature, header kid, iss, aud, sub, email, exp`, async () => {
       await withMock(async (m) => {
-        // Facebook only issues an id_token in its openid mode.
         const flow = await fullFlow(m, prov, prov === "facebook" ? { scope: "openid,public_profile" } : {});
         const idToken = flow.token.body.id_token;
         expect(idToken).toMatch(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
@@ -44,11 +43,10 @@ describe("id_token is a real RS256 JWT verifiable against the served JWKS", () =
         expect(claims.aud).toBe("nsh-auth-sandbox-client");
         expect(claims.email).toBe("sandbox.user@nsh-auth.invalid");
         expect(claims.exp).toBeGreaterThan(claims.iat);
-        // provider-stable subject
         if (prov === "google") expect(claims.sub).toBe("nsh-sandbox-google-user-0001");
         if (prov === "apple") {
           expect(claims.sub).toBe("000000.nsh-sandbox.0000");
-          expect(claims.email_verified).toBe("true"); // Apple encodes booleans as strings
+          expect(claims.email_verified).toBe("true");
         }
         if (prov === "microsoft") {
           expect(claims.tid).toBe("common");

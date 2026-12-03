@@ -26,7 +26,7 @@ describe("userinfo / me endpoints in each provider's shape", () => {
       const me = await get(`${m.base}/facebook/me?access_token=${encodeURIComponent(tok.access_token)}`);
       expect(me.status).toBe(200);
       expect(me.body.id).toBe("nsh-sandbox-fb-user-0001");
-      expect(me.body.email).toBe("sandbox.user@nsh-auth.invalid"); // email scope granted
+      expect(me.body.email).toBe("sandbox.user@nsh-auth.invalid");
       expect(me.body.picture.data.is_silhouette).toBe(false);
     });
   });

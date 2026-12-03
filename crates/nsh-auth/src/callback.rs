@@ -1,11 +1,6 @@
-//! Parsing the redirect the provider sends back.
-
 use crate::error::AuthError;
 use url::Url;
 
-/// The OAuth fields a redirect carries. Apple's `form_post` responses arrive
-/// as a form body; the receiving host turns them into a query-string URL
-/// before handing them here (our Apple authorize requests use `query` mode).
 pub(crate) struct Callback {
     pub code: Option<String>,
     pub error: Option<String>,

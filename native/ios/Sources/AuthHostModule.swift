@@ -1,16 +1,8 @@
-// The "auth.*" host channel the nsh-auth TSX package calls.
-//
-// API names are verified against nsh 0.8.0: the two `handle` overloads in the
-// swiftinterface of .nsh-embed/0.8.0/ios/NativeShell.xcframework
-// and examples/embed-ios/main.swift. The payload contract with packages/nsh-auth
-// is documented in native/ios/README.md; keep the two in sync.
-
 import AuthenticationServices
 import Foundation
 import NativeShell
 import UIKit
 
-/// Thrown by handlers; its message becomes the host-channel rejection text.
 struct AuthHostError: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
@@ -23,14 +15,8 @@ final class AuthHostModule: NSObject, ASWebAuthenticationPresentationContextProv
     private let launchProvider: String?
     private let registeredSchemes: Set<String>
     private weak var anchorView: UIView?
-    // Invariant (Apple FB12132525; AppAuth-iOS OIDExternalUserAgentIOS.m:46-69): a
-    // presented session must outlive its dismiss transition — the completion handler
-    // below never nils this (the next authorize replaces it; only a failed start()
-    // may nil, since nothing was presented; any future cleanup must delay release).
     private var session: ASWebAuthenticationSession?
 
-    /// Launch arguments come from the process: `simctl launch <udid>
-    /// dev.nshauth.sandbox --provider google` lands in ProcessInfo.
     init(
         launchArguments: [String] = ProcessInfo.processInfo.arguments,
         keychain: AuthKeychain = AuthKeychain()
@@ -40,7 +26,6 @@ final class AuthHostModule: NSObject, ASWebAuthenticationPresentationContextProv
         self.registeredSchemes = Self.registeredSchemes()
     }
 
-    /// Setup order requires handlers to exist before `loadBundle` runs.
     func register(on app: NshAppView, anchorView: UIView) {
         self.anchorView = anchorView
 
@@ -65,8 +50,6 @@ final class AuthHostModule: NSObject, ASWebAuthenticationPresentationContextProv
             guard let args = data as? [String: Any], let key = args["key"] as? String, !key.isEmpty else {
                 throw AuthHostError("auth.store.load expects {key}")
             }
-            // Absence is {value: null}; a keychain failure now rejects so the
-            // TS core sees store_error instead of a session that was never stored.
             let stored: Any = try self.keychain.load(key: key) ?? NSNull()
             return ["value": stored]
         }
@@ -84,7 +67,6 @@ final class AuthHostModule: NSObject, ASWebAuthenticationPresentationContextProv
         app.handle("auth.config") { [weak self] data in
             guard let self else { throw AuthHostError("auth module is gone") }
             let args = data as? [String: Any]
-            // autoStart is the host's own decision, from --provider on launch.
             let provider = self.launchProvider
             return [
                 "mockBaseUrl": args?["mockBaseUrl"] ?? NSNull(),
@@ -94,8 +76,6 @@ final class AuthHostModule: NSObject, ASWebAuthenticationPresentationContextProv
         }
     }
 
-    /// The reply answers late: the session completion fires after user
-    /// interaction, so the deferred `{ data, reply }` handle overload is used.
     private func authorize(data: Any?, reply: NshHostReply) {
         guard
             let args = data as? [String: Any],
@@ -107,22 +87,16 @@ final class AuthHostModule: NSObject, ASWebAuthenticationPresentationContextProv
             reply.reject("auth.authorize expects {url, scheme} with an https authorize URL")
             return
         }
-        // RFC 8252: the callback scheme must be the app's own, so the session
-        // cannot capture redirects meant for foreign schemes.
         guard registeredSchemes.contains(scheme) else {
             reply.reject("auth.authorize: the callback scheme is not registered by this app")
             return
         }
-        // Guided access blocks the session from ever returning its callback
-        // (rdar://40809553); AppAuth refuses to start one for the same reason
-        // (OIDExternalUserAgentIOS.m:150-152).
         guard !UIAccessibility.isGuidedAccessEnabled else {
             reply.reject("auth.authorize: guided access is enabled, so the system sign-in window cannot open or return from it. Turn guided access off and try again.")
             return
         }
         session?.cancel()
         let web = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { callback, error in
-            // NshHostReply is Sendable; the completion thread is unspecified.
             if let callback {
                 reply.resolve(["callbackUrl": callback.absoluteString])
             } else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
@@ -132,8 +106,6 @@ final class AuthHostModule: NSObject, ASWebAuthenticationPresentationContextProv
             }
         }
         web.presentationContextProvider = self
-        // Cookies must persist so provider account pickers survive; ephemeral
-        // sessions also break providers that rely on their login state.
         web.prefersEphemeralWebBrowserSession = false
         session = web
         guard web.start() else {
@@ -143,15 +115,12 @@ final class AuthHostModule: NSObject, ASWebAuthenticationPresentationContextProv
         }
     }
 
-    /// The schemes in Bundle.main's CFBundleURLTypes, i.e. what the system
-    /// will actually route back to this app.
     static func registeredSchemes() -> Set<String> {
         let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
         let schemes = types.flatMap { ($0["CFBundleURLSchemes"] as? [String]) ?? [] }
         return Set(schemes)
     }
 
-    /// `--provider <id>` or `--provider=<id>`; unknown or malformed args give no auto-start.
     static func provider(from arguments: [String]) -> String? {
         var i = 0
         while i < arguments.count {
@@ -168,8 +137,6 @@ final class AuthHostModule: NSObject, ASWebAuthenticationPresentationContextProv
         return nil
     }
 
-    /// Strings are stored verbatim; other JSON values become JSON text so the
-    /// TSX side round-trips its own encoding.
     static func canonicalValue(_ value: Any?) -> String? {
         if let string = value as? String { return string }
         guard let value, JSONSerialization.isValidJSONObject(value),
@@ -177,8 +144,6 @@ final class AuthHostModule: NSObject, ASWebAuthenticationPresentationContextProv
         else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
-
-    // MARK: ASWebAuthenticationPresentationContextProviding
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         anchorView?.window ?? ASPresentationAnchor()

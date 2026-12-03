@@ -1,13 +1,7 @@
-// Keychain storage for auth tokens: one generic-password item per key under
-// the sandbox service. ThisDeviceOnly keeps tokens from migrating to another
-// device through backups; the simulator needs no entitlement for
-// generic-password items.
-
 import Foundation
 import Security
 
 struct AuthKeychain {
-    /// Service name every item of this module shares.
     static let service = "nsh-auth.sandbox"
 
     let service: String
@@ -24,8 +18,6 @@ struct AuthKeychain {
         ]
     }
 
-    /// Delete-then-add: simpler than updating item attributes and safe here,
-    /// since a token rewrite never depends on the previous value.
     func save(key: String, value: String) throws {
         var add = baseQuery(key: key)
         add[kSecValueData as String] = Data(value.utf8)
@@ -37,8 +29,6 @@ struct AuthKeychain {
         }
     }
 
-    /// nil only for errSecItemNotFound; any other OSStatus throws, so a
-    /// keychain failure can never masquerade as "no session" and force re-auth.
     func load(key: String) throws -> String? {
         var query = baseQuery(key: key)
         query[kSecReturnData as String] = true
@@ -54,7 +44,6 @@ struct AuthKeychain {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// Deletes one key, or every item of the service when `key` is nil.
     func clear(key: String?) throws {
         var query = baseQuery(key: key ?? "")
         if key == nil {
@@ -66,8 +55,6 @@ struct AuthKeychain {
         }
     }
 
-    /// Human text for a keychain OSStatus; mapping adapted from expo-secure-store
-    /// SecureStoreExceptions.swift:21-69 (MIT, © 650 Industries).
     static func statusMessage(_ status: OSStatus) -> String {
         switch status {
         case errSecUnimplemented: return "function or operation not implemented"

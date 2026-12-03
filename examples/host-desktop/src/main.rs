@@ -1,6 +1,3 @@
-//! `cargo run`: `--print-urls` prints one authorize URL; otherwise the app
-//! runs on the machine's native backend.
-
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 #[cfg(target_os = "linux")]
@@ -13,8 +10,6 @@ use nsh_platform_windows as platform;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn main() -> std::process::ExitCode {
     let options = host_desktop::Options::from_env();
-    // Proof logs (the authorize URL, the callback, the outcome) are stderr at
-    // info by default; stdout stays clean for `--print-urls`.
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     if options.invalid {
         eprintln!("{}", host_desktop::USAGE);

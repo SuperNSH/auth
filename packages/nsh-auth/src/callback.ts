@@ -5,7 +5,6 @@ export interface CallbackResult {
   errorDescription: string | null;
 }
 
-/** Reads the redirect a provider sent back: query first, then the fragment (response_mode=fragment). */
 export function parseCallback(url: string): CallbackResult {
   const result: CallbackResult = { code: null, state: null, error: null, errorDescription: null };
   const parsed = new URL(url);

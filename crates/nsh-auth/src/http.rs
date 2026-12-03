@@ -1,14 +1,9 @@
-//! The HTTP seam. Tests inject a loopback implementation; the default is
-//! reqwest over rustls.
-
 use crate::error::AuthError;
 use std::future::Future;
 use std::pin::Pin;
 
-/// A future the engine (or a host runtime) can poll from any thread.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// One reply: status and body, which is all OAuth endpoints need.
 #[derive(Debug, Clone)]
 pub struct HttpReply {
     pub status: u16,
@@ -21,12 +16,7 @@ impl HttpReply {
     }
 }
 
-/// The HTTP calls the flows make. Implementations must never add a client
-/// secret to a request: confidential providers are reached through the
-/// broker, not through extra headers here.
 pub trait Http: Send + Sync + 'static {
-    /// POST `form` as `application/x-www-form-urlencoded` with
-    /// `Accept: application/json` (GitHub answers form-encoded otherwise).
     fn post_form<'a>(
         &'a self,
         url: &'a str,
@@ -34,14 +24,12 @@ pub trait Http: Send + Sync + 'static {
         bearer: Option<&'a str>,
     ) -> BoxFuture<'a, Result<HttpReply, AuthError>>;
 
-    /// GET `url` with `Accept: application/json` and an optional bearer token.
     fn get_json<'a>(
         &'a self,
         url: &'a str,
         bearer: Option<&'a str>,
     ) -> BoxFuture<'a, Result<HttpReply, AuthError>>;
 
-    /// POST a JSON body to `url` (the token broker seam).
     fn post_json<'a>(
         &'a self,
         url: &'a str,
@@ -49,7 +37,6 @@ pub trait Http: Send + Sync + 'static {
         bearer: Option<&'a str>,
     ) -> BoxFuture<'a, Result<HttpReply, AuthError>>;
 
-    /// DELETE `url` with a bearer token (Facebook sign-out).
     fn delete<'a>(
         &'a self,
         url: &'a str,
@@ -57,8 +44,6 @@ pub trait Http: Send + Sync + 'static {
     ) -> BoxFuture<'a, Result<HttpReply, AuthError>>;
 }
 
-/// The default transport. Its futures must be polled inside a tokio runtime;
-/// an embedding host runs one.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone)]
 pub struct ReqwestHttp {
@@ -86,7 +71,6 @@ impl ReqwestHttp {
     async fn reply(&self, request: reqwest::RequestBuilder) -> Result<HttpReply, AuthError> {
         let response = request.send().await.map_err(network)?;
         let status = response.status().as_u16();
-        // Error statuses keep the body: OAuth endpoints report failures in it.
         let body = response.text().await.map_err(network)?;
         Ok(HttpReply { status, body })
     }

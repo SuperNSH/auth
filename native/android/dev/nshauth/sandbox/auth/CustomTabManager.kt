@@ -34,15 +34,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-/**
- * Hides the details of establishing connections and sessions with custom tabs, to make testing
- * easier.
- */
 internal class CustomTabManager(context: Context) {
 
-    /**
-     * Wait for at most this amount of time for the browser connection to be established.
-     */
     private val clientWaitTimeMs = 1_000L
 
     private val contextRef = WeakReference(context)
@@ -85,18 +78,11 @@ internal class CustomTabManager(context: Context) {
         if (context == null ||
             !CustomTabsClient.bindCustomTabsService(context, browserPackage, newConnection)
         ) {
-            // this is expected if the browser does not support custom tabs
             Log.i(TAG, "Unable to bind custom tabs service")
             clientLatch.countDown()
         }
     }
 
-    /**
-     * Creates a [CustomTabsIntent.Builder custom tab builder], warming up the bound browser
-     * and asking it to prefetch `possibleUri` (the authorize URL) while the tab opens.
-     * If the selected browser does not support custom tabs, the prefetch has no effect and
-     * the builder falls back to a plain session-less tab. Must not run on the UI thread.
-     */
     fun createTabBuilder(possibleUri: Uri?): CustomTabsIntent.Builder =
         CustomTabsIntent.Builder(createSession(possibleUri))
 
@@ -109,11 +95,6 @@ internal class CustomTabManager(context: Context) {
         Log.d(TAG, "CustomTabsService is disconnected")
     }
 
-    /**
-     * Creates a [CustomTabsSession custom tab session] for use with a custom tab intent,
-     * calling [CustomTabsSession.mayLaunchUrl] for `possibleUri` so the browser prefetches
-     * it. Returns null when no custom-tab-capable browser connected within the wait time.
-     */
     private fun createSession(possibleUri: Uri?): CustomTabsSession? {
         val connectedClient = getClient() ?: return null
 
@@ -128,10 +109,6 @@ internal class CustomTabManager(context: Context) {
         return session
     }
 
-    /**
-     * Retrieve the custom tab client used to communicate with the custom tab supporting browser,
-     * if available.
-     */
     private fun getClient(): CustomTabsClient? {
         try {
             clientLatch.await(clientWaitTimeMs, TimeUnit.MILLISECONDS)

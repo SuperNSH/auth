@@ -1,8 +1,3 @@
-//! The error type every auth operation fails with.
-
-/// Everything a sign-in, refresh or sign-out can fail with. `NoLauncher` is
-/// part of the shared surface for embedding hosts (no system browser to open
-/// the authorize URL); this core never opens URLs, so it never returns it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AuthError {
     #[error("the user denied the request")]
@@ -30,12 +25,6 @@ pub enum AuthError {
 }
 
 impl AuthError {
-    /// Whether the failed operation is worth retrying with the same session:
-    /// transient failures (network, a provider or broker 5xx) clear on
-    /// their own and leave the session intact. Fatal ones — a denied
-    /// request, a revoked grant, a mismatched `state` or `nonce`, a
-    /// broker's 4xx refusal — answer the same however often they are
-    /// retried, and refresh answers a fatal failure by signing out.
     pub fn is_retryable(&self) -> bool {
         matches!(self, AuthError::Network(_) | AuthError::ServerError(_))
     }

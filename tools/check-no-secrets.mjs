@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// Smoke gate: greps the app source trees and build outputs for secret-shaped
-// strings and exits non-zero on any hit. Fake, sandbox-marked values are fine;
-// anything that looks real is a gate failure.
-//
-// Usage: node tools/check-no-secrets.mjs [--root <dir>]...
-//   --root may repeat; defaults to the repository root (parent of tools/).
-// Scanned per root: packages/, crates/, native/, fixtures/ and examples/ in
-// full — examples/ covers both source trees and build outputs. Sole skip
-// beyond SKIP_DIRS: SPM checkouts under examples/**/build/derived/SourcePackages.
 
 import { readdirSync, statSync, readFileSync } from "node:fs";
 import { join, dirname, relative, sep } from "node:path";
@@ -16,11 +7,8 @@ import { fileURLToPath } from "node:url";
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = join(scriptDir, "..");
 
-// Values carrying any of these are sandbox fakes, not secrets.
 const FAKE_MARKER = /sandbox|example|dummy|fake|placeholder|sample|nsh-auth|localhost|127\.0\.0\.1|\.invalid|not-?real|acme|test/i;
 
-// examples/ must stay in this list: a secret pasted into example source is as
-// fatal as one in packages/ (audit finding, 2026-11).
 const SCAN_DIRS = ["packages", "crates", "native", "fixtures", "examples"];
 const SKIP_DIRS = new Set(["node_modules", ".git", "target", ".zflow", ".zcode", ".agents", ".breakrun"]);
 const BINARY_EXT = new Set([
@@ -30,8 +18,6 @@ const BINARY_EXT = new Set([
 ]);
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
-// Third-party SPM package checkouts under examples/**/build/derived/SourcePackages are
-// covered by THIRD_PARTY_NOTICES.md; only project-authored content is scanned for secrets.
 function isSpmCheckoutDir(segments) {
   const n = segments.length;
   if (n < 4 || segments[n - 1] !== "SourcePackages") return false;
@@ -39,7 +25,6 @@ function isSpmCheckoutDir(segments) {
   return segments[n - 2] === "derived" && segments[n - 3] === "build";
 }
 
-// [name, regex, fakeCheckValueGroup?] — group 1 (or fakeGroup) is checked against FAKE_MARKER.
 const VALUE_PATTERNS = [
   ["client_secret-literal", /client_secret["']?\s*[:=]\s*["']([A-Za-z0-9_./+=-]{10,})["']/i, 1],
   ["client_secret-inline", /\bclient_secret=([A-Za-z0-9_-]{20,})(?=[\s&"']|$)/, 1],
@@ -82,7 +67,7 @@ function listFiles(dir, relSegments, out) {
   try {
     entries = readdirSync(dir, { withFileTypes: true });
   } catch {
-    return; // missing tree — nothing to scan
+    return;
   }
   for (const entry of entries) {
     const full = join(dir, entry.name);
@@ -132,7 +117,6 @@ function scan() {
       const text = buffer.toString("utf8");
       const lowerName = path.split(sep).pop().toLowerCase();
 
-      // real-looking GoogleService configs anywhere; inside fixtures only fake-marked ones pass
       if (GOOGLE_SERVICE_FILES.has(lowerName)) {
         const fakeMarked = FAKE_MARKER.test(text);
         if (!inFixtures || !fakeMarked) {

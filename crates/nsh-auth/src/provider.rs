@@ -1,15 +1,7 @@
-//! The built-in providers: endpoints, default scopes, redirect rules and
-//! quirks. Endpoints verified against each provider's current official docs
-//! (Google identity protocols, Meta manual login flow, Discord OAuth2, GitHub
-//! authorizing OAuth apps, Sign in with Apple REST API, Microsoft Entra v2.0
-//! OIDC, X OAuth 2.0 authorization code flow).
-
 use crate::error::AuthError;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-/// The providers built in. `GenericOidc` and `Mock` carry no endpoints of
-/// their own: the app supplies every URL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderId {
@@ -39,17 +31,11 @@ impl ProviderId {
         }
     }
 
-    /// Whether the provider's token endpoint needs a client secret. Such an
-    /// app must be configured with a `broker_url`; hosts use this to explain
-    /// why no secret is embedded.
     pub fn confidential(self) -> bool {
         def(self).confidential
     }
 }
 
-/// How the redirect comes back (RFC 8252): a loopback HTTP listener the
-/// desktop host opens, a private-use URI scheme the mobile host registers, or
-/// a page on the app's own web origin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RedirectKind {
     Loopback { port: u16 },
@@ -58,12 +44,9 @@ pub enum RedirectKind {
 }
 
 impl RedirectKind {
-    /// Classifies a redirect URI. Plain `http` is only allowed on loopback;
-    /// anywhere else it is a configuration error, not a redirect.
     pub fn of(uri: &str) -> Result<Self, AuthError> {
         let url = Url::parse(uri)
             .map_err(|e| AuthError::Unknown(format!("redirect_uri is not a URL: {e}")))?;
-        // IP hosts parse as Ipv4/Ipv6, not Domain: "127.0.0.1" included.
         let loopback = matches!(url.host(), Some(url::Host::Ipv4(a)) if a.is_loopback())
             || matches!(url.host(), Some(url::Host::Ipv6(a)) if a.is_loopback());
         match url.scheme() {
@@ -81,18 +64,12 @@ impl RedirectKind {
     }
 }
 
-/// What `authorize_request` hands the host: the URL to open, and how to
-/// expect the redirect back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthorizeRequest {
     pub url: String,
     pub redirect: RedirectKind,
 }
 
-/// One provider's built-in rules. `confidential` marks providers whose token
-/// endpoint needs a client secret (GitHub, Apple's per-request secret JWT,
-/// Facebook's classic manual-flow shape): such an app must set `broker_url`,
-/// and the secret lives on the operator's broker, never in the app.
 pub(crate) struct ProviderDef {
     pub auth_url: &'static str,
     pub token_url: &'static str,
@@ -122,16 +99,9 @@ pub(crate) fn def(id: ProviderId) -> ProviderDef {
             use_nonce: true,
             confidential: false,
             issuer: Some("https://accounts.google.com"),
-            // Without these Google issues no refresh token at all, and only
-            // on the first consent (docs/providers.md, catalog).
             authorize_extras: &[("access_type", "offline"), ("prompt", "consent")],
         },
         ProviderId::Facebook => ProviderDef {
-            // OIDC code flow on Graph v27.0 (the docs' sampled pin; a
-            // version is guaranteed for two years): code_challenge is
-            // required and the secret becomes optional when the verifier is
-            // sent, so the public path runs secretless. The classic manual
-            // flow (secret required) stays behind the broker.
             auth_url: "https://www.facebook.com/v27.0/dialog/oauth",
             token_url: "https://graph.facebook.com/v27.0/oauth/access_token",
             userinfo_url: Some("https://graph.facebook.com/v27.0/me?fields=id,name,email,picture"),
@@ -146,8 +116,6 @@ pub(crate) fn def(id: ProviderId) -> ProviderDef {
             authorize_extras: &[],
         },
         ProviderId::Discord => ProviderDef {
-            // Public clients: PKCE without a secret. Default scopes skip the
-            // OIDC ones; asking for `openid` adds an id_token on verified apps.
             auth_url: "https://discord.com/oauth2/authorize",
             token_url: "https://discord.com/api/oauth2/token",
             userinfo_url: Some("https://discord.com/api/users/@me"),
@@ -162,11 +130,6 @@ pub(crate) fn def(id: ProviderId) -> ProviderDef {
             authorize_extras: &[],
         },
         ProviderId::Github => ProviderDef {
-            // PKCE S256 is supported on the authorize leg ("plain" is not),
-            // and the exchange still requires the client secret: the code
-            // and its verifier go through the broker, which holds the
-            // secret. OAuth-app tokens do not expire by default and there is
-            // no app-side revocation endpoint: sign-out is local.
             auth_url: "https://github.com/login/oauth/authorize",
             token_url: "https://github.com/login/oauth/access_token",
             userinfo_url: Some("https://api.github.com/user"),
@@ -181,11 +144,6 @@ pub(crate) fn def(id: ProviderId) -> ProviderDef {
             authorize_extras: &[],
         },
         ProviderId::Apple => ProviderDef {
-            // form_post is mandatory once scopes are requested: the code
-            // arrives as a form body at the https Return URL, and the
-            // receiving relay turns it into the callback URL. The token and
-            // revoke endpoints need an ES256 client-secret JWT: the broker
-            // signs it.
             auth_url: "https://appleid.apple.com/auth/authorize",
             token_url: "https://appleid.apple.com/auth/token",
             userinfo_url: None,
@@ -200,10 +158,6 @@ pub(crate) fn def(id: ProviderId) -> ProviderDef {
             authorize_extras: &[("response_mode", "form_post")],
         },
         ProviderId::Microsoft => ProviderDef {
-            // Entra v2.0 common tenant. `offline_access` is what returns a
-            // refresh token. No token-revocation endpoint exists on the
-            // identity platform, so sign-out is local. The issuer claim is
-            // tenant-dependent and is not checked.
             auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
             token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
             userinfo_url: Some("https://graph.microsoft.com/oidc/userinfo"),
@@ -218,8 +172,6 @@ pub(crate) fn def(id: ProviderId) -> ProviderDef {
             authorize_extras: &[],
         },
         ProviderId::X => ProviderDef {
-            // X requires PKCE and state on every authorize request; the
-            // current endpoints live on x.com / api.x.com.
             auth_url: "https://x.com/i/oauth2/authorize",
             token_url: "https://api.x.com/2/oauth2/token",
             userinfo_url: Some("https://api.x.com/2/users/me"),
@@ -250,11 +202,6 @@ pub(crate) fn def(id: ProviderId) -> ProviderDef {
     }
 }
 
-/// How the app talks to one provider: `for_provider` fills the endpoints,
-/// default scopes and PKCE/nonce rules from the definition; the app overrides
-/// what differs. No client secret exists anywhere in this struct: a
-/// confidential provider is reached through `broker_url`, which names the
-/// app owner's broker process holding the secret.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AuthConfig {
     pub provider: ProviderId,
@@ -272,8 +219,6 @@ pub struct AuthConfig {
 }
 
 impl AuthConfig {
-    /// The provider's definition, with empty URLs where the app must supply
-    /// them (`GenericOidc`, `Mock`).
     pub fn for_provider(id: ProviderId) -> Self {
         let def = def(id);
         Self {
@@ -302,7 +247,6 @@ impl AuthConfig {
         self
     }
 
-    /// Replaces the default scopes with `scopes`.
     pub fn scopes(mut self, scopes: impl Into<Vec<String>>) -> Self {
         self.scopes = scopes.into();
         self

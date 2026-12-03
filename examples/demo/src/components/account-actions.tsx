@@ -1,5 +1,3 @@
-// The signed-in state's actions, presentational so the preview fixture can
-// show the account screen's controls without touching the auth layer.
 import { View } from "nsh";
 import { Button } from "../ui/button";
 

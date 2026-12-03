@@ -1,5 +1,4 @@
 target/
-# NSH embedding SDKs unpacked by tools/fetch-nsh-embed.sh
 .nsh-embed/
 .nsh/
 node_modules/
@@ -15,5 +14,4 @@ GoogleService-Info.plist
 !**/fixtures/google-services.json
 !**/fixtures/GoogleService-Info.plist
 
-# z-workflow scratch (launcher script, preflight, audit walkthrough clones)
 .zflow/

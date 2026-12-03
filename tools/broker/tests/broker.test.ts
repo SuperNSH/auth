@@ -9,7 +9,6 @@ const REDIRECT = "http://127.0.0.1:9/callback";
 const CLIENT_ID = "nsh-auth-sandbox-github-cid";
 const SECRET = "nsh-sandbox-broker-secret";
 
-// one shared mock for the whole suite; broker children are spawned per case
 const mock = await startMock({ port: 0 });
 const tokenUrl = `${mock.base}/github/login/oauth/access_token`;
 const children: ChildProcess[] = [];
@@ -40,7 +39,6 @@ function readUrlLine(child: ChildProcess): Promise<{ stdout: string; url: string
   });
 }
 
-// full GitHub web-flow leg against the mock, returning the fresh code + verifier
 async function githubAuthorize() {
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -88,24 +86,20 @@ describe("GitHub-via-broker end-to-end against the mock", () => {
     });
     expect(res.status).toBe(200);
     const token = await res.json();
-    // GitHub JSON shape through the broker (Accept: application/json was set upstream)
     expect(token.access_token).toMatch(/^gho_nshsandbox/);
     expect(token.token_type).toBe("bearer");
     expect(token.scope).toBe("read:user offline_access");
     expect(token.refresh_token).toMatch(/^ghr_nshsandbox/);
 
-    // the token the broker returned actually works at the provider
     const user = await fetch(`${mock.base}/github/api/user`, {
       headers: { authorization: `Bearer ${token.access_token}` },
     });
     expect(user.status).toBe(200);
     expect((await user.json()).login).toBe("nsh-sandbox-user");
 
-    // wait for the request log line, then assert it leaks nothing
     const logLine = await waitFor(() => stdout.match(/POST \/token -> 200 .+ms/), 3000);
     expect(logLine).toBeTruthy();
 
-    // the client secret and tokens never appear in broker logs
     expect(stdout).not.toContain(SECRET);
     expect(stdout).not.toContain("gho_");
     expect(stdout).not.toContain("ghr_");
@@ -120,7 +114,7 @@ describe("GitHub-via-broker end-to-end against the mock", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ code: "nsh-sandbox-code-never-issued" }),
     });
-    expect(res.status).toBe(200); // GitHub quirk preserved verbatim
+    expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.error).toBe("bad_verification_code");
     expect(body.error_description).toContain("unknown_code");

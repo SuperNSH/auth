@@ -1,6 +1,3 @@
-//! The return leg against the loopback mock: success, denial, wrong state,
-//! wrong nonce, expired code, tampered id token and the broker path.
-
 mod common;
 
 use common::{
@@ -101,7 +98,6 @@ async fn expired_code_maps_to_expired_code_error() {
         .expect_err("an invalid code must fail");
     assert_eq!(error, AuthError::ExpiredCode);
     assert_eq!(setup.auth.session.get_untracked(), None);
-    // A failed attempt is not an in-progress one.
     assert_eq!(setup.auth.status.get_untracked(), AuthStatus::Idle);
 }
 
@@ -135,7 +131,6 @@ async fn tampered_id_token_signature_is_rejected() {
 
 #[tokio::test]
 async fn id_token_with_a_good_signature_passes() {
-    // The success loop proves the positive case end to end; this names it.
     let setup = setup(mock_config);
     let session = sign_in(&setup).await;
     let id_token = session.id_token.expect("id token present");
@@ -150,9 +145,6 @@ async fn github_exchange_goes_through_the_broker_with_no_secret() {
         let mut config = AuthConfig::for_provider(ProviderId::Github)
             .client_id(CLIENT_ID)
             .redirect_uri(REDIRECT_URI);
-        // The provider token endpoint is configured but must stay untouched:
-        // a confidential exchange belongs to the broker, which holds the
-        // secret. No `client_secret` field exists in AuthConfig at all.
         config.token_url = mock.url("/token");
         config.userinfo_url = Some(mock.url("/userinfo"));
         config.broker_url = Some(mock.url("/broker"));
@@ -167,8 +159,6 @@ async fn github_exchange_goes_through_the_broker_with_no_secret() {
         .auth
         .authorize_request(ProviderId::Github)
         .expect("authorize");
-    // GitHub takes PKCE S256 on the authorize leg; the secret it also needs
-    // never leaves the broker.
     assert!(
         common::has_pair(&request.url, "code_challenge"),
         "github takes pkce"
@@ -221,9 +211,6 @@ async fn github_exchange_goes_through_the_broker_with_no_secret() {
     );
 }
 
-/// A 5xx from any non-token endpoint is the same transient server failure
-/// a token-endpoint 5xx is: retryable, reported as a status only, never
-/// the server's body text.
 #[tokio::test]
 async fn a_5xx_userinfo_failure_is_transient_and_carries_no_body() {
     let setup = setup(mock_config);
@@ -244,14 +231,9 @@ async fn a_5xx_userinfo_failure_is_transient_and_carries_no_body() {
     let message = format!("{error}");
     assert!(message.contains("503"), "{message}");
     assert!(!message.contains("userinfo on fire"), "{message}");
-    // A failed sign-in publishes no session.
     assert_eq!(setup.auth.session.get_untracked(), None);
 }
 
-/// The broker's failures split like a provider's (the rule shared with the
-/// TS core): a 5xx is a transient server error worth retrying, a 4xx is
-/// the broker refusing the request for good. Status only either way — the
-/// body is the broker's text, not ours to log.
 #[tokio::test]
 async fn broker_failures_split_by_status() {
     let setup = setup(|mock| {
@@ -281,7 +263,6 @@ async fn broker_failures_split_by_status() {
     assert!(message.contains("503"), "{message}");
     assert!(!message.contains("broker on fire"), "{message}");
 
-    // `state` is single-use: a fresh authorize for the second leg.
     let request = setup
         .auth
         .authorize_request(ProviderId::Github)
@@ -318,8 +299,6 @@ async fn an_unconfigured_provider_is_refused() {
     assert!(matches!(error, AuthError::Unknown(message) if message.contains("google")));
 }
 
-/// A config whose redirect is neither loopback nor a fixed https origin: an
-/// OIDC stand-in for the web and custom-scheme redirect kinds.
 fn oidc_config(mock: &common::MockServer, redirect_uri: &str) -> AuthConfig {
     let mut config = AuthConfig::for_provider(ProviderId::GenericOidc)
         .client_id(CLIENT_ID)
@@ -331,8 +310,6 @@ fn oidc_config(mock: &common::MockServer, redirect_uri: &str) -> AuthConfig {
     config
 }
 
-/// One authorize + complete against `url` (the STATE placeholder is
-/// replaced), so each origin attempt gets a fresh, valid state.
 async fn try_origin(
     setup: &common::Setup,
     provider: ProviderId,
@@ -360,8 +337,6 @@ fn assert_rejected(result: Result<nsh_auth::Session, AuthError>) {
 async fn wrong_origin_callback_is_rejected() {
     let setup = setup(mock_config);
 
-    // Loopback redirect: a fresh loopback port is the RFC 8252 flow; any
-    // other origin, scheme or host is not.
     try_origin(
         &setup,
         ProviderId::Mock,
@@ -382,7 +357,6 @@ async fn wrong_origin_callback_is_rejected() {
         "only the matching origin exchanged"
     );
 
-    // Web redirect: same origin only — scheme, host and port all matter.
     setup
         .auth
         .register(oidc_config(&setup.mock, "https://app.example.test/cb"));
@@ -401,7 +375,6 @@ async fn wrong_origin_callback_is_rejected() {
         assert_rejected(try_origin(&setup, ProviderId::GenericOidc, url).await);
     }
 
-    // Custom scheme: the scheme is the whole comparison.
     setup
         .auth
         .register(oidc_config(&setup.mock, "com.nsh.auth:/callback"));
@@ -426,9 +399,6 @@ async fn wrong_origin_callback_is_rejected() {
 async fn a_plain_http_redirect_off_loopback_accepts_no_callback() {
     let setup = setup(mock_config);
 
-    // A misconfigured non-loopback http redirect: authorize itself refuses,
-    // and no http callback origin is accepted for it afterwards — not even
-    // one on the same host.
     setup
         .auth
         .register(oidc_config(&setup.mock, "http://app.example.test/cb"));

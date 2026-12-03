@@ -1,8 +1,3 @@
-//! Token exchange, refresh, revocation, userinfo and JWKS fetches. Every
-//! request here carries only public-client fields: no client secret exists
-//! in this crate, and a confidential provider's secret lives on the operator
-//!'s broker reached through `config.broker_url`.
-
 use crate::error::AuthError;
 use crate::http::{Http, HttpReply};
 use crate::provider::{AuthConfig, ProviderId};
@@ -19,16 +14,12 @@ pub(crate) struct TokenResponse {
     pub scope: Option<String>,
 }
 
-/// Which grant a token request was for: `invalid_grant` maps differently
-/// (an expired code vs a revoked refresh token).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Grant {
     Code,
     Refresh,
 }
 
-/// The endpoints of one configured provider, held as owned data so exchange
-/// futures are `Send` and shareable between parallel refresh callers.
 pub(crate) struct Transport {
     pub http: Arc<dyn Http>,
     pub config: AuthConfig,
@@ -67,8 +58,6 @@ impl Transport {
         grant: Grant,
     ) -> Result<TokenResponse, AuthError> {
         let reply = match &self.config.broker_url {
-            // The broker is the only path for confidential providers; it
-            // forwards the same fields and adds the secret on its side.
             Some(broker) => self.broker(broker, form).await?,
             None => {
                 self.http
@@ -131,12 +120,9 @@ impl Transport {
             return Ok(());
         }
         let Some(url) = self.config.revoke_url.clone() else {
-            // GitHub and the Microsoft identity platform have no token
-            // revocation endpoint: sign-out is local only.
             return Ok(());
         };
         let reply = match self.config.provider {
-            // Facebook revokes with DELETE /me/permissions and a bearer.
             ProviderId::Facebook => self.http.delete(&url, token).await?,
             _ => {
                 self.http
@@ -159,11 +145,6 @@ fn check_status(reply: &HttpReply, what: &str) -> Result<(), AuthError> {
     }
 }
 
-/// Every non-ok reply follows one rule, shared with the token endpoint
-/// and the broker: the status only is reported — the body is
-/// server-controlled text that would flow into the error signal and host
-/// logs — and a 5xx is the endpoint's own transient failure (`ServerError`,
-/// retryable), anything less is a refusal retrying cannot change.
 fn status_error(what: &str, status: u16) -> AuthError {
     if status >= 500 {
         AuthError::ServerError(format!("{what} returned {status}"))
@@ -172,10 +153,6 @@ fn status_error(what: &str, status: u16) -> AuthError {
     }
 }
 
-/// The broker's failures split like a provider's (the rule shared with the
-/// TS core): a 5xx is a transient server error worth retrying, a 4xx is
-/// the broker refusing the request for good. Status only — the body is
-/// the broker's text, not ours to flow into error signals and logs.
 fn broker_status_error(status: u16) -> AuthError {
     if status >= 500 {
         AuthError::ServerError(format!("broker returned status {status}"))
@@ -185,10 +162,6 @@ fn broker_status_error(status: u16) -> AuthError {
 }
 
 fn parse_token_response(reply: &HttpReply, grant: Grant) -> Result<TokenResponse, AuthError> {
-    // A 5xx is transient whatever its body says (RFC 6749 §5.2 maps
-    // `server_error` to 500): classified so callers may retry it. The
-    // status only is reported — the body is server-controlled text that
-    // would flow into the error signal and host logs.
     if reply.status >= 500 {
         return Err(AuthError::ServerError(format!(
             "token endpoint returned {}",

@@ -1,5 +1,3 @@
-// base64url (RFC 4648 section 5, no padding): PKCE, state, nonce and JWT parts all use it.
-
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 const CODES = new Int32Array(128).fill(-1);

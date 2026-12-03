@@ -1,6 +1,3 @@
-// The no-host fallback's return leg: with no embedding host, no redirect comes
-// back by itself, so the user (or a page bridge via host.on("auth.redirect"))
-// hands the callback URL to the package's handleRedirect.
 import { signal, Text, View } from "nsh";
 import { handleRedirect } from "../auth";
 import { Input } from "../ui/input";

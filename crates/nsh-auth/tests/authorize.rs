@@ -1,8 +1,3 @@
-//! Satisfaction criterion: the authorize URL of every provider, asserted
-//! exactly — scheme, host, path, scopes, `state`, `nonce` where used, and
-//! `code_challenge`/`code_challenge_method=S256` where the provider takes
-//! PKCE. No network is touched: only the URL is built.
-
 mod common;
 
 use common::{CLIENT_ID, REDIRECT_URI, has_pair, query_pair, setup};
@@ -75,7 +70,6 @@ fn cases() -> Vec<Expected> {
             pkce: true,
             nonce: false,
         },
-        // Generic OIDC and Mock take every endpoint from the app.
         Expected {
             provider: ProviderId::GenericOidc,
             host: "idp.example.test",
@@ -177,7 +171,6 @@ fn authorize_url_for_every_provider() {
             );
         }
         if case.provider == ProviderId::Google {
-            // Without these Google issues no refresh token at all.
             assert_eq!(query_pair(&request.url, "access_type"), "offline", "google");
             assert_eq!(query_pair(&request.url, "prompt"), "consent", "google");
         }
@@ -191,8 +184,6 @@ fn authorize_url_for_every_provider() {
 
 #[test]
 fn moved_endpoints_match_the_documented_catalog() {
-    // Pins the endpoint moves the authorize-URL test cannot see: the
-    // Facebook version + userinfo fields and the x.com host family.
     let facebook = AuthConfig::for_provider(ProviderId::Facebook);
     assert_eq!(
         facebook.userinfo_url.as_deref(),
@@ -231,6 +222,5 @@ fn redirect_kind_classifies_redirects() {
         RedirectKind::of("https://app.example.test/callback").unwrap(),
         RedirectKind::WebRedirect
     );
-    // Plain http off loopback is a misconfiguration, not a redirect.
     assert!(RedirectKind::of("http://app.example.test/callback").is_err());
 }

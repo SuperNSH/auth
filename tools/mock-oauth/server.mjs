@@ -4,7 +4,6 @@ import { createKeyMaterial, jwksDoc, signJwt } from "./jwks.mjs";
 import { createStore } from "./store.mjs";
 import { providers, tokenErrorBody, APPLE_USER_FIELD, splitScopes } from "./providers.mjs";
 
-// Binds 127.0.0.1 only: this mock must never be reachable off the developer machine.
 export async function startMock({ port = 8755 } = {}) {
   const key = createKeyMaterial();
   const store = createStore();
@@ -44,10 +43,6 @@ async function handle(req, res, ctx) {
   res.setHeader("X-Nsh-Auth-Sandbox", "nsh-auth sandbox (not a real provider)");
   const path = url.pathname;
 
-  // Wildcard CORS is safe on this mock: it binds 127.0.0.1 only, holds no real
-  // credentials, and web demos on a different loopback port must exchange
-  // tokens and read JWKS from the browser. tools/broker deliberately stays
-  // CORS-free.
   res.setHeader("access-control-allow-origin", "*");
   res.setHeader("access-control-allow-methods", "GET, POST, DELETE, OPTIONS");
   res.setHeader("access-control-allow-headers", "content-type, authorization, accept");
@@ -57,9 +52,6 @@ async function handle(req, res, ctx) {
     return res.end();
   }
 
-  // Issuer (id_token, discovery, MS callback) and picture URLs derive from the
-  // request's Host header: clients behind host aliases — the Android emulator's
-  // 10.0.2.2, tunnels — must see an issuer that matches their own base URL.
   ctx.base = requestBase(req, ctx.base);
 
   if (path === "/") return indexPage(res);
@@ -91,8 +83,6 @@ async function handle(req, res, ctx) {
 
 const expand = (route, tenant) => (route ? route.replace("{tenant}", tenant ?? "common") : null);
 
-// Trusts only authority-shaped Host headers (hostnames, IPv6 brackets, port);
-// anything odd falls back to the loopback base the server started on.
 function requestBase(req, fallback) {
   const host = req.headers.host;
   if (typeof host === "string" && /^[\w.\-]+(:\d{1,5})?$|^\[[0-9a-fA-F:]+\](:\d{1,5})?$/.test(host)) {
@@ -105,7 +95,7 @@ function matchProvider(path) {
   for (const prov of Object.values(providers)) {
     if (prov.tenantRoute) {
       if (!path.startsWith("/microsoft/")) continue;
-      const segments = path.split("/").filter(Boolean); // ["microsoft", tenant, ...]
+      const segments = path.split("/").filter(Boolean);
       const tenant = segments[1] ?? "";
       if (!/^[A-Za-z0-9._-]{1,64}$/.test(tenant)) return { prov, tenant: null };
       return { prov, tenant };
@@ -114,8 +104,6 @@ function matchProvider(path) {
   }
   return null;
 }
-
-// --- authorize -----------------------------------------------------------------
 
 function handleAuthorize(prov, req, res, url, ctx) {
   if (req.method !== "GET") return sandboxJson(res, 405, { error: "method_not_allowed", error_description: "authorize is GET only." });
@@ -151,7 +139,7 @@ function handleAuthorize(prov, req, res, url, ctx) {
   });
 
   const params = { code };
-  if ("state" in q) params.state = q.state; // echoed verbatim; the mock never validates state
+  if ("state" in q) params.state = q.state;
   if (prov.id === "apple") params.user = APPLE_USER_FIELD;
   if (prov.id === "microsoft") params.iss = `${ctx.base}/microsoft/${ctx.tenant ?? "common"}`;
   respond(params);
@@ -170,7 +158,6 @@ function sendCallback(prov, res, redirectUri, mode, params) {
   res.end();
 }
 
-// String-based join: redirect_uri may be a custom scheme (RFC 8252) that URL mangles.
 function withQuery(uri, params) {
   const qs = new URLSearchParams(params).toString();
   const hashAt = uri.indexOf("#");
@@ -192,8 +179,6 @@ function withFragment(uri, params) {
   const frag = uri.slice(hashAt + 1);
   return frag ? `${base}#${frag}&${qs}` : `${base}#${qs}`;
 }
-
-// --- token ---------------------------------------------------------------------
 
 async function handleToken(prov, req, res, url, ctx) {
   if (!prov.tokenMethods.includes(req.method)) {
@@ -228,7 +213,6 @@ function grantAuthorizationCode(prov, req, res, params, ctx) {
   if (!code) return sendTokenError(prov, req, res, "invalid_request");
   const entry = ctx.store.getCode(code);
   if (!entry || entry.provider !== prov.id) return sendTokenError(prov, req, res, "unknown_code");
-  // Single-use: a replay revokes everything the code already bought (Google-style).
   if (entry.used) {
     if (entry.family) ctx.store.revokeFamily(entry.family.id);
     return sendTokenError(prov, req, res, "code_already_used");
@@ -252,7 +236,6 @@ function grantAuthorizationCode(prov, req, res, params, ctx) {
     scopesRaw: entry.scope,
     nonce: entry.nonce,
   });
-  // link the code to its family so a later replay revokes what it already bought
   entry.family = family;
   const wantRefresh = prov.refreshIssuedWhen({
     scopes: entry.scopes,
@@ -301,7 +284,6 @@ function issueAndRespond(prov, req, res, ctx, { family, wantRefresh, access, ref
       clientId: family.clientId ?? "nsh-sandbox-client",
       nonce: family.nonce,
     });
-    // nonce flows from the authorize request into the id_token so clients can assert it.
     if (family.nonce) claims.nonce = family.nonce;
     idToken = signJwt(ctx.key, { ...claims, exp: claims.iat + (prov.tokenExpiresIn ?? 3600) });
   }
@@ -319,7 +301,6 @@ function checkPkce(entry, verifier) {
   return computed === entry.codeChallenge ? { ok: true } : { ok: false, reason: "pkce_mismatch" };
 }
 
-// GitHub negotiates JSON vs form-urlencoded via Accept; everyone else speaks JSON.
 function sendProviderBody(prov, req, res, status, body) {
   if (prov.contentNegotiation) {
     const accept = String(req.headers.accept ?? "");
@@ -335,8 +316,6 @@ function sendProviderBody(prov, req, res, status, body) {
 function sendTokenError(prov, req, res, reason) {
   return sendProviderBody(prov, req, res, prov.errorStatus, tokenErrorBody(prov, reason));
 }
-
-// --- userinfo / revoke / debug_token ---------------------------------------------
 
 function handleUserinfo(prov, req, res, url, ctx) {
   const token = bearerToken(req) ?? url.searchParams.get("access_token");
@@ -357,7 +336,6 @@ function bearerToken(req) {
 function sendUnauthorized(prov, res) {
   const un = prov.unauthorized;
   if (prov.id === "facebook") {
-    // Graph refreshes fbtrace_id per response.
     return sandboxJson(res, un.status, {
       error: {
         message: "Invalid OAuth access token.",
@@ -425,8 +403,6 @@ function handleDebugToken(prov, req, res, url, ctx) {
       };
   return sandboxJson(res, 200, { data });
 }
-
-// --- control & misc ----------------------------------------------------------------
 
 function handleControl(req, res, ctx, url) {
   if (req.method === "GET") {

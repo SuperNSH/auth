@@ -1,5 +1,3 @@
-// Protocol units under bun: loopback server only, fake clock only.
-// Excluded from the nsh build and from `nsh test` (see tsconfig.json); run with `bun test tests/protocol.spec.ts`.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { buildAuthorizeUrl } from "../src/authorize";
 import { base64urlDecode, base64urlEncode } from "../src/base64";
@@ -176,22 +174,18 @@ describe("authorize URLs", () => {
       state: "s".repeat(22),
       nonce: "n".repeat(22),
     };
-    // Facebook's OIDC flow: S256 challenge and a required nonce.
     const facebook = buildAuthorizeUrl({ ...common, provider: providerConfig("facebook") });
     expect(facebook).toContain("https://www.facebook.com/v27.0/dialog/oauth?");
     expect(facebook).toContain("nonce=");
     expect(facebook).toContain("code_challenge_method=S256");
-    // Apple authenticates with the client_secret JWT: no PKCE on the authorize leg.
     const apple = buildAuthorizeUrl({ ...common, provider: providerConfig("apple") });
     expect(apple).toContain("response_mode=form_post");
     expect(apple).toContain("nonce=");
     expect(apple).not.toContain("code_challenge");
-    // GitHub: S256 challenge, no nonce (plain OAuth, not OIDC).
     const github = buildAuthorizeUrl({ ...common, provider: providerConfig("github") });
     expect(github).toContain("https://github.com/login/oauth/authorize?");
     expect(github).toContain("code_challenge_method=S256");
     expect(github).not.toContain("nonce=");
-    // Google's refresh token rides on the documented extras.
     const google = buildAuthorizeUrl({ ...common, provider: providerConfig("google") });
     expect(google).toContain("access_type=offline");
     expect(google).toContain("prompt=consent");
@@ -297,7 +291,6 @@ describe("token exchange", () => {
   });
 
   test("a dead endpoint is a network error", async () => {
-    // Port 1 on loopback: nothing listens there, the connection refuses.
     const dead = providerConfig("mock", "http://127.0.0.1:1");
     const failure = await exchangeCode({
       config: dead,
@@ -400,7 +393,6 @@ describe("the broker", () => {
     const hit = hits.find((entry) => entry.path === "/broker/token");
     const payload = JSON.parse(hit?.body ?? "{}") as Record<string, unknown>;
     expect(payload).toEqual({ provider: "github", code: "gh-code", codeVerifier: "v".repeat(43), redirectUri: "nsh-auth-demo://callback" });
-    // AppAuth-Android sends this for GitHub, which answers form-encoded without it.
     expect(hit?.headers["accept"]).toBe("application/json");
     const refused = await exchangeCode({
       config: github,

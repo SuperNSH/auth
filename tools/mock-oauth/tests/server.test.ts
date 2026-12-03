@@ -6,8 +6,6 @@ import { fileURLToPath } from "node:url";
 import { startMock } from "../server.mjs";
 import { decodeJwt, get, postForm, url, withMock, REDIRECT, CLIENT_ID } from "./helpers.ts";
 
-// Raw request so the Host header can name an alias (10.0.2.2) while the
-// connection still targets loopback — exactly the emulator rewrite shape.
 function rawGet(m: any, path: string, hostHeader: string): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
     const req = request(
@@ -27,12 +25,10 @@ describe("issuer is derived from the request Host header", () => {
   test("Host: 10.0.2.2:8755 mints id_token iss and discovery issuer on the alias", async () => {
     await withMock(async (m) => {
       const host = "10.0.2.2:8755";
-      // discovery reflects the alias host
       const disc = await rawGet(m, "/mock/.well-known/openid-configuration", host);
       expect(disc.status).toBe(200);
       expect(JSON.parse(disc.text).issuer).toBe("http://10.0.2.2:8755/mock");
 
-      // authorize + exchange over the alias host mints an alias-scheme issuer
       const cb = await authorizeViaRaw(m, "/mock/authorize", host);
       expect(cb.code).toBeTruthy();
       const tok = await postForm(url(m, "mock", "token"), {
@@ -42,7 +38,6 @@ describe("issuer is derived from the request Host header", () => {
       const { claims } = decodeJwt(tok.body.id_token);
       expect(claims.iss).toBe("http://10.0.2.2:8755/mock");
 
-      // 127.0.0.1 requests keep seeing the loopback issuer on the same server
       const localDisc = await get(url(m, "mock", "discovery"));
       expect(JSON.parse(localDisc.text).issuer).toBe(`${m.base}/mock`);
     });
@@ -76,7 +71,6 @@ describe("issuer is derived from the request Host header", () => {
   });
 });
 
-// authorize over a raw connection with an explicit Host header
 async function authorizeViaRaw(m: any, path: string, hostHeader: string): Promise<{ code: string }> {
   const qs = new URLSearchParams({
     response_type: "code",
@@ -139,7 +133,7 @@ describe("server binding and CLI", () => {
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toBe("image/png");
       const bytes = new Uint8Array(await res.arrayBuffer());
-      expect(bytes[0]).toBe(0x89); // PNG magic
+      expect(bytes[0]).toBe(0x89);
     });
   });
 

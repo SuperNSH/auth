@@ -1,14 +1,9 @@
-//! PKCE (RFC 7636, S256) and the `state` and `nonce` values, all from the
-//! operating system's CSPRNG.
-
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::{RngCore, rngs::OsRng};
 use sha2::{Digest, Sha256};
 
-/// 64 random bytes: 86 base64url characters, inside RFC 7636's 43..128.
 const VERIFIER_BYTES: usize = 64;
-/// 32 random bytes: 43 base64url characters, matching common provider sizes.
 const STATE_BYTES: usize = 32;
 
 pub(crate) fn random_token() -> String {
@@ -34,8 +29,6 @@ mod tests {
 
     #[test]
     fn s256_matches_the_rfc_7636_example() {
-        // Appendix B test vector: proves the challenge is SHA-256, not SHA-1
-        // or plain base64 of the verifier.
         let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
         assert_eq!(
             code_challenge(verifier),

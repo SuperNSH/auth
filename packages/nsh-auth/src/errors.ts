@@ -1,4 +1,3 @@
-/** Every failure the auth loop reports, on `error` or as the rejection of the call that caused it. */
 export type AuthErrorCode =
   | "access_denied"
   | "state_mismatch"
@@ -22,12 +21,6 @@ export class AuthError extends Error {
     this.code = code;
   }
 
-  /**
-   * Aligned with the Rust core: transport errors and any 5xx are transient;
-   * every OAuth protocol failure is final. The broker follows the same status
-   * split — its 5xx reports as `server_error` (retryable), its 4xx as
-   * `broker_error` (final).
-   */
   isRetryable(): boolean {
     return this.code === "network" || this.code === "server_error";
   }

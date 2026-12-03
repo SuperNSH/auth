@@ -215,7 +215,6 @@
 				CLANG_ENABLE_MODULES = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
-				/* The nsh 0.8.0 embedding frameworks, unpacked by tools/fetch-nsh-embed.sh. */
 				NSH_EMBED_DIR = "$(SRCROOT)/../../.nsh-embed/0.8.0/ios";
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -227,16 +226,12 @@
 		A20000001D00000000000011 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				/* The dev framework links in Debug only; Release links NativeShell. */
 				ARCHS = arm64;
 				CODE_SIGN_ENTITLEMENTS = NshAuthSandbox.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				CURRENT_PROJECT_VERSION = 1;
-				/* The build phase writes the demo bundle into SRCROOT/nsh. */
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				/* The Dev xcframework holds a NativeShell.framework too: the
-				   variant is chosen by the search path, not the link name. */
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(NSH_EMBED_DIR)/NativeShellDev.xcframework/ios-arm64-simulator",
 				);

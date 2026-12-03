@@ -1,7 +1,3 @@
-// The sign-in buttons' data: labels follow each provider's wording rules and the
-// class strings are fixed (never built at run time) so `nsh build` checks them.
-// Brand colors are theme tokens; which marks are drawn and why are in
-// README.md under "Button marks and their limits".
 export type ProviderId =
   | "google"
   | "facebook"
@@ -49,7 +45,6 @@ export const PROVIDERS: ProviderMeta[] = [
     id: "apple",
     label: "Sign in with Apple",
     buttonClass: "bg-provider-apple active:opacity-80",
-    // Apple's title rule: 43% of the button's height (44pt -> 19pt).
     labelClass: "text-[19px] font-semibold text-provider-apple-foreground",
   },
   {

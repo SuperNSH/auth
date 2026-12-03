@@ -1,6 +1,3 @@
-// The sign-in screen: the contact email form, then one button per provider.
-// Fixed padding on every surface: the env() safe-area handle crashes the
-// 0.4.0 web runtime, and there is no safe platform detection to gate it.
 import { Scroll, Text, View, host } from "nsh";
 import { PROVIDERS, type ProviderId } from "../providers";
 import { AuthErrorBanner } from "../components/auth-error-banner";

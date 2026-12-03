@@ -1,12 +1,3 @@
-//! Shared harness: a loopback OAuth mock server, a loopback `Http` impl, a
-//! manual clock and a reactive-runtime setup.
-//!
-//! UI-through-UI tests do not apply to this protocol crate: it has no UI, so
-//! the whole loop is proven at the protocol level against this in-process
-//! server on 127.0.0.1 — never the real network, never a real provider. All
-//! client ids are the obviously fake `nsh-auth-sandbox-client`.
-
-// Each test binary links this module but exercises only part of it.
 #![allow(dead_code)]
 
 use base64::Engine as _;
@@ -22,7 +13,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-pub const NOW_MS: i64 = 1_767_258_000_000; // 2026-01-01T04:46:40Z
+pub const NOW_MS: i64 = 1_767_258_000_000;
 pub const CLIENT_ID: &str = "nsh-auth-sandbox-client";
 pub const REDIRECT_URI: &str = "http://127.0.0.1:8914/callback";
 
@@ -51,8 +42,6 @@ pub struct Recorded {
     pub body: String,
 }
 
-/// One in-process provider: token, userinfo, JWKS, revoke and broker
-/// endpoints with per-test canned responses and request recording.
 pub struct MockServer {
     pub base: String,
     responses: Arc<Mutex<HashMap<String, (u16, String)>>>,
@@ -74,7 +63,6 @@ impl MockServer {
             let delays = Arc::clone(&delays);
             let counts = Arc::clone(&counts);
             let requests = Arc::clone(&requests);
-            // Serves until the test process ends; a test makes few requests.
             thread::spawn(move || {
                 for stream in listener.incoming() {
                     let Ok(stream) = stream else { break };
@@ -82,8 +70,6 @@ impl MockServer {
                     let delays = Arc::clone(&delays);
                     let counts = Arc::clone(&counts);
                     let requests = Arc::clone(&requests);
-                    // One thread per connection: a delayed response must not
-                    // block the paths other tests in this run still need.
                     thread::spawn(move || {
                         let mut stream = stream;
                         serve(&mut stream, &responses, &delays, &counts, &requests);
@@ -100,8 +86,6 @@ impl MockServer {
         }
     }
 
-    /// Delays `path`'s responses by `ms`, letting a test interleave other
-    /// work while one request hangs.
     pub fn set_delay(&self, path: &str, ms: u64) {
         self.delays.lock().unwrap().insert(path.to_owned(), ms);
     }
@@ -252,9 +236,6 @@ fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
     Some((method, path, text[header_end + 4..].to_owned()))
 }
 
-/// The test transport: real HTTP over loopback sockets, with the blocking
-/// IO on tokio's blocking pool so the future yields. It must yield: the
-/// single-flight proof needs parallel callers to observe a pending flight.
 pub struct LoopbackHttp;
 
 impl LoopbackHttp {
@@ -458,8 +439,6 @@ pub fn sign_id_token(nonce: Option<&str>, now_ms: i64) -> String {
     format!("{}.{}", signed, b64(&signature))
 }
 
-/// Re-signs nothing: takes a valid token and swaps the claims for the
-/// attacker's, keeping the honest signature. Verification must reject it.
 pub fn tamper_claims(token: &str, claim: &str, value: &str) -> String {
     let mut parts: Vec<String> = token.split('.').map(str::to_owned).collect();
     let raw = URL_SAFE_NO_PAD
@@ -491,15 +470,11 @@ pub fn setup_with(
     let mock = MockServer::start();
     let config = config_of(&mock);
     let clock = Arc::new(ManualClock::new(NOW_MS));
-    // Signals need a reactive runtime entered and an owner that outlives the
-    // test: leak one of each for the harness's life.
     let runtime: &'static nsh_core::element::reactive::Runtime = Box::leak(Box::default());
     let _entered = runtime.enter();
     let (_owner, auth) = nsh_core::element::create_root(|| {
         Auth::new(config, store.clone(), clock.clone(), Arc::new(LoopbackHttp))
     });
-    // Owner is Copy and disposal is explicit in nsh-core: dropping the handle
-    // keeps the root's signals alive for the test's life.
     Setup {
         auth,
         mock,
@@ -538,8 +513,6 @@ pub fn has_pair(url: &str, key: &str) -> bool {
         .any(|(name, _)| name == key)
 }
 
-/// Arms any path with a token response; the id token is signed when a
-/// `nonce` is given.
 pub fn arm_token(
     mock: &MockServer,
     path: &str,
@@ -561,8 +534,6 @@ pub fn arm_token(
     );
 }
 
-/// Arms the mock token endpoint with a full response: tokens plus an id
-/// token signed by the test key, embedding `nonce`.
 pub fn arm_success(mock: &MockServer, nonce: &str) {
     mock.set(
         "/token",
@@ -578,7 +549,6 @@ pub fn arm_success(mock: &MockServer, nonce: &str) {
     );
 }
 
-/// Authorizes against the mock provider and returns its (nonce, state).
 pub fn authorize_mock(auth: &Auth) -> (String, String) {
     let request = auth.authorize_request(ProviderId::Mock).expect("authorize");
     (
@@ -591,8 +561,6 @@ pub fn callback(code: &str, state: &str) -> String {
     format!("{REDIRECT_URI}?code={code}&state={state}")
 }
 
-/// Drives the full mock loop once; the returned session is also in the
-/// signals and the store.
 pub async fn sign_in(setup: &Setup) -> nsh_auth::Session {
     let (nonce, state) = authorize_mock(&setup.auth);
     arm_success(&setup.mock, &nonce);

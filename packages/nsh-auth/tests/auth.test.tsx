@@ -8,15 +8,11 @@ const MOCK = "http://127.0.0.1:8755";
 const BROKER = "https://broker.nsh-auth-sandbox.example";
 const CLIENT_ID = "nsh-auth-sandbox.apps.googleusercontent.com";
 const REDIRECT = "nsh.auth.sandbox://callback";
-// The native SDK legs' endpoints: the real provider URLs, stubbed here like
-// every other host in the harness (no real network).
 const GOOGLE_JWKS = "https://www.googleapis.com/oauth2/v3/certs";
 const APPLE_JWKS = "https://appleid.apple.com/auth/keys";
 const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO = "https://openidconnect.googleapis.com/v1/userinfo";
 const FACEBOOK_ME = "https://graph.facebook.com/me?fields=id,name,email,picture";
-// The id tokens of the native legs are issued for these, not for CLIENT_ID:
-// google's Credential Manager sets the web (server) client id, Apple the bundle id.
 const GOOGLE_WEB_AUDIENCE = "nsh-auth-sandbox-web.apps.googleusercontent.com";
 const APPLE_BUNDLE_ID = "dev.nshauth.sandbox";
 const SESSION_KEY = "nsh-auth:session";
@@ -24,8 +20,6 @@ const EVIDENCE = "/Users/hmziq/fo/nsh-auth/docs/evidence/ts-core";
 const PROVIDERS = ["google", "facebook", "discord", "github", "apple", "microsoft", "x", "oidc", "mock"] as const;
 type ProviderName = (typeof PROVIDERS)[number];
 
-// Pinned per provider, independently of src/providers.ts: the tests hold the
-// contract documented in fixtures/provider-catalog.json and docs/providers.md.
 const EXPECTED: Record<
   ProviderName,
   { base: string; scopes: string[]; nonce: boolean; pkce: boolean; responseMode?: string; extras?: Record<string, string> }
@@ -76,7 +70,6 @@ function rsaKeys(): Promise<Keys> {
   return keysPromise;
 }
 
-// The mock's scripted answers; each test sets what its scenario needs before the loop runs.
 const scenario = {
   nonce: "",
   code: "sandbox-code",
@@ -123,7 +116,6 @@ function tokenAnswer(keys: Keys, request: StubRequest): StubResponse | Promise<S
     return {
       body: {
         access_token: "refreshed-token",
-        // RFC 6749 §6: a provider may rotate refresh tokens or leave them out.
         ...(scenario.refreshRotates ? { refresh_token: "rotated-refresh" } : {}),
         expires_in: 3600,
         scope: "openid profile email offline_access",
@@ -171,13 +163,10 @@ function mockRoutes(keys: Keys): Record<string, StubResponse | ((request: StubRe
 interface HostHandlers {
   onAuthorize: (url: string) => string;
   store: Map<string, unknown>;
-  /** The host's parked authorize record, exactly as the Android host seals it; {} is its nothing-parked answer. */
   pending?: PendingAuthorize | Record<string, never> | null;
-  /** The fake `auth.nativeSignIn` handler. Left out: the embedder handles no such name, which is the channel-absence scenario. Throwing rejects the call the way a real host rejects a dismissed sheet ("cancelled") or a failed SDK call. */
   nativeSignIn?: (request: NativeSignInRequest) => unknown;
 }
 
-/** What the core sends over `auth.nativeSignIn`, per the pinned channel contract. */
 interface NativeSignInRequest {
   provider?: string;
   nonce?: string;
@@ -188,9 +177,6 @@ function hostOptions(handlers: HostHandlers) {
   return {
     handlers: {
       "auth.authorize": async ({ url }: { url: string }) => ({ callbackUrl: handlers.onAuthorize(url) }),
-      // Verbatim passthrough: the fake stores exactly what save gives it and
-      // returns exactly that on load, so the string contract is exercised by
-      // the production save/load, not by the fake.
       "auth.store.save": async ({ key, value }: { key: string; value: unknown }) => {
         handlers.store.set(key, value);
         return null;
@@ -200,7 +186,6 @@ function hostOptions(handlers: HostHandlers) {
         handlers.store.delete(key);
         return null;
       },
-      // The parked-flow channel: a read reports the record, {clear} consumes it.
       "auth.pendingAuthorize": async ({ clear }: { clear?: boolean }) => {
         if (clear) {
           handlers.pending = null;
@@ -220,10 +205,8 @@ function hostOptions(handlers: HostHandlers) {
   };
 }
 
-// Every auth.nativeSignIn request the fake host received, across the current app.
 const nativeRequests: NativeSignInRequest[] = [];
 
-// The exact authorize URL the app must send, built the same way the provider sees it.
 function expectedAuthorizeUrl(
   provider: ProviderName,
   values: { state: string; nonce?: string; challenge?: string },
@@ -245,7 +228,6 @@ function expectedAuthorizeUrl(
   return `${spec.base}?${params.toString()}`;
 }
 
-// Same URL with stand-ins for the random values, escaped, as an anchored pattern.
 function authorizePattern(provider: ProviderName): RegExp {
   const spec = EXPECTED[provider];
   const template = expectedAuthorizeUrl(provider, { state: "STATE22", nonce: spec.nonce ? "NONCE22" : undefined, challenge: spec.pkce ? "CHALLENGE43" : undefined });
@@ -266,23 +248,18 @@ async function challengeOf(verifier: string): Promise<string> {
   return base64urlEncode(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
 }
 
-// Hex SHA-256 computed independently of the core's own helper, so the Apple
-// nonce rule is pinned from the outside.
 async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-// Saves a state's pixels on a real target; a headless run draws nothing, so it skips.
 async function shot(app: App, name: string): Promise<void> {
   try {
     await app.screenshot(`${EVIDENCE}/${name}.png`);
   } catch {
-    // headless has no pixels
   }
 }
 
-// Signs in through the fallback launcher: paste the callback the provider would have sent.
 async function signedInWithMock(keys: Keys): Promise<App> {
   scenario.reset();
   const app = await open("../App.tsx", { clock: { time: 0 }, network: mockRoutes(keys) });
@@ -430,7 +407,6 @@ test("a callback without a state parameter is rejected as state_mismatch", async
   const app = await open("../App.tsx", { clock: { time: 0 }, network: mockRoutes(keys) });
   await app.waitFor("id:sign-in-mock");
   await app.press("id:sign-in-mock");
-  // A forged intent can carry a code with no state: the core must not treat absence as a pass.
   await app.type("id:callback-url", "nsh.auth.sandbox://callback?code=sandbox-code");
   await app.press("id:submit-callback");
   await app.waitFor("text:error state_mismatch");
@@ -515,8 +491,6 @@ test("a rotation response without a refresh token keeps the previous one", async
   await app.waitFor("id:sign-in-mock");
   await app.press("id:sign-in-mock");
   await app.waitFor("text:status authenticated");
-  // RFC 6749 §6: the server may change the refresh token or leave it out;
-  // a response without one must not erase the token we still hold.
   scenario.refreshRotates = false;
   await app.clock!.runFor(60_000);
   await app.press("id:refresh");
@@ -547,11 +521,9 @@ test("a transient refresh failure leaves the session for retry", async () => {
   await app.press("id:refresh");
   await app.waitFor("text:error network");
   expect(app.shows("text:status error")).toBe(true);
-  // The network died, not the grant: the session survives untouched.
   expect(app.shows("text:provider mock")).toBe(true);
   expect(app.shows("id:refresh")).toBe(true);
   expect(app.shows("id:sign-in-mock")).toBe(false);
-  // The same grant succeeds once the transport is back.
   scenario.refreshNetworkError = false;
   await app.press("id:refresh");
   await app.waitFor("text:status authenticated");
@@ -595,7 +567,6 @@ test("a sign-out during an in-flight refresh does not resurrect the session", as
   await app.waitFor("text:status idle");
   expect(hostStore.has(SESSION_KEY)).toBe(false);
   await app.clock!.runFor(6000);
-  // The rotated token arrived after sign-out: it must stay abandoned, not saved or applied.
   expect(app.shows("text:status idle")).toBe(true);
   expect(app.shows("id:sign-in-mock")).toBe(true);
   expect(hostStore.has(SESSION_KEY)).toBe(false);
@@ -625,7 +596,6 @@ test("a sign-out during the code exchange does not resurrect the session", async
   await app.waitFor("text:status idle");
   expect(hostStore.has(SESSION_KEY)).toBe(false);
   await app.clock!.runFor(6000);
-  // The fresh session arrived after sign-out: it must stay abandoned, not saved or applied.
   expect(app.shows("text:status idle")).toBe(true);
   expect(app.shows("id:sign-in-mock")).toBe(true);
   expect(hostStore.has(SESSION_KEY)).toBe(false);
@@ -654,12 +624,9 @@ test("a host drives the authorize surface and keeps the session in its secure st
   const data = (call?.data ?? {}) as { url?: string; scheme?: string; verifier?: string; state?: string; provider?: string };
   expect(data.scheme).toBe("nsh.auth.sandbox");
   expect(data.url ?? "").toMatch(authorizePattern("mock"));
-  // The host seals these into its parked record, so a process death can
-  // finish the flow: the callback's state and the exchange's verifier.
   expect(data.provider).toBe("mock");
   expect(data.state).toBe(authorizeParts(data.url ?? "").state);
   expect(data.verifier).toHaveLength(43);
-  // The Android host requires the stored value to be a JSON string (requireString).
   expect(typeof hostStore.get(SESSION_KEY)).toBe("string");
   const saved = JSON.parse((hostStore.get(SESSION_KEY) as string) ?? "null") as { accessToken?: string };
   expect(saved.accessToken).toBe("mock-access");
@@ -678,9 +645,6 @@ test("a stale host callback from a superseded sign-in is dropped and the active 
     clock: { time: 0 },
     network: mockRoutes(keys),
     host: {
-      // Gap 0: both sign-ins start at boot, B superseding A while A's host
-      // call is still parked below. The app's JS is suspended while a host
-      // call is out, so a boot race is the only way to get one in flight.
       params: { autoSignIn: ["mock", "mock"] },
       handlers: {
         ...hostOptions({ store: hostStore, onAuthorize: (url) => url }).handlers,
@@ -688,9 +652,6 @@ test("a stale host callback from a superseded sign-in is dropped and the active 
           authorizeCalls += 1;
           scenario.nonce = authorizeParts(url).nonce ?? "";
           const answer = { callbackUrl: `nsh.auth.sandbox://callback?code=host-code&state=${authorizeParts(url).state}` };
-          // The runner answers host handlers one at a time, so holding the
-          // first answer also holds the second authorize; the hold is in real
-          // time because handlers get no clock-coupled delay from the runner.
           if (authorizeCalls === 1) await new Promise((resolve) => setTimeout(resolve, 2500));
           return answer;
         },
@@ -699,7 +660,6 @@ test("a stale host callback from a superseded sign-in is dropped and the active 
   });
   await app.waitFor("text:status authorizing");
   await app.waitFor("text:status authenticated", { timeout: 15000 });
-  // The late callback belonged to the superseded flow: dropped, not judged against the active one.
   expect(app.shows("text:status authenticated")).toBe(true);
   expect(app.shows("text:error state_mismatch")).toBe(false);
   expect(app.shows("text:provider mock")).toBe(true);
@@ -740,14 +700,11 @@ test("github's exchange goes through the broker and never carries a secret", asy
   expect(payload.codeVerifier).toHaveLength(43);
   expect(exchange.headers["accept"]).toBe("application/json");
   expect(exchange.body ?? "").not.toContain("client_secret");
-  // The userinfo call is fine; the secret-bearing token endpoint must never be hit from the app.
   expect(app.requests().some((request) => request.url === "https://github.com/login/oauth/access_token")).toBe(false);
   await shot(app, "12-broker");
 });
 
 test("a session in the host's store restores on the next start", async () => {
-  // Seeded exactly as the real host keeps it: a JSON string under the key,
-  // so the restore exercises serialize → string → parse.
   const hostStore = new Map<string, unknown>([
     [
       SESSION_KEY,
@@ -763,8 +720,6 @@ test("a session in the host's store restores on the next start", async () => {
 });
 
 test("a session expiring within the tolerance margin counts as expired at restore", async () => {
-  // 30 seconds left on the token: inside the 60-second proactive margin, so
-  // the core refuses to pass it off as a live session and clears the store.
   const hostStore = new Map<string, unknown>([
     [
       SESSION_KEY,
@@ -778,8 +733,6 @@ test("a session expiring within the tolerance margin counts as expired at restor
   await app.waitUntil(() => !hostStore.has(SESSION_KEY));
 });
 
-// The parked record mirrors what the Android host seals: the authorize URL it
-// sent, the state and verifier that bind the callback, no tokens.
 function parkedRecord(overrides: Partial<PendingAuthorize>): PendingAuthorize {
   const state = "s".repeat(22);
   return {
@@ -819,7 +772,6 @@ test("a parked authorize whose redirect already arrived completes the loop at bo
   expect(form.get("client_id")).toBe(CLIENT_ID);
   const saved = JSON.parse((hostStore.get(SESSION_KEY) as string) ?? "{}") as { accessToken?: string };
   expect(saved.accessToken).toBe("mock-access");
-  // The consumed record is cleared so a later boot cannot re-run the flow.
   const clears = app.host.calls().filter((entry) => entry.name === "auth.pendingAuthorize" && (entry.data as { clear?: boolean }).clear === true);
   expect(clears).toHaveLength(1);
 });
@@ -835,17 +787,12 @@ test("a parked authorize with no redirect yet surfaces the interruption honestly
   await app.waitFor("text:error interrupted");
   expect(app.shows("text:status error")).toBe(true);
   expect(app.shows("id:sign-in-mock")).toBe(true);
-  // No browser re-launches without a user action, and no grant is spent.
   expect(app.openedUrls()).toHaveLength(0);
   expect(app.requests().some((request) => request.url === `${MOCK}/mock/token`)).toBe(false);
-  // The record stays parked: its redirect may still arrive on a later boot,
-  // and a new sign-in supersedes it host-side.
   const clears = app.host.calls().filter((entry) => entry.name === "auth.pendingAuthorize" && (entry.data as { clear?: boolean }).clear === true);
   expect(clears).toHaveLength(0);
 });
 
-// A sealed record that cannot answer for its flow fails closed: it must never
-// reach the exchange. Each variant is cleared and reported as interrupted.
 test("a wantsNonce record whose url carries no nonce is refused, not exchanged", async () => {
   const keys = await rsaKeys();
   scenario.reset();
@@ -912,9 +859,6 @@ test("a record whose sealed url disagrees with its state is refused as unusable"
 });
 
 test("a host that replies an empty record boots without the interrupted banner", async () => {
-  // Android's auth.pendingAuthorize answers emptyMap() when nothing is
-  // parked. The device re-proof caught the core reading that as an unusable
-  // record and showing `interrupted` on every boot, over a restored session.
   const keys = await rsaKeys();
   scenario.reset();
   const hostStore = new Map<string, unknown>([
@@ -932,7 +876,6 @@ test("a host that replies an empty record boots without the interrupted banner",
   expect(app.shows("text:error interrupted")).toBe(false);
   expect(app.shows("text:status error")).toBe(false);
   expect(app.shows("text:provider mock")).toBe(true);
-  // Nothing parked, so nothing is consumed either.
   const clears = app.host.calls().filter((entry) => entry.name === "auth.pendingAuthorize" && (entry.data as { clear?: boolean }).clear === true);
   expect(clears).toHaveLength(0);
 });
@@ -969,11 +912,6 @@ test("a host without the pending channel boots and signs in exactly as before", 
   expect(typeof hostStore.get(SESSION_KEY)).toBe("string");
 });
 
-// ---------------------------------------------------------------------------
-// Native SDK legs (`auth.nativeSignIn`): the pinned channel contract, the
-// per-provider nonce rules, auto-selection and its fallbacks.
-// ---------------------------------------------------------------------------
-
 const NATIVE_KEYS = { kid: "sandbox-key", alg: "RS256", use: "sig" };
 
 function authorizeCalls(app: App): HostMessage[] {
@@ -1005,11 +943,9 @@ test("google's iOS native leg exchanges the serverAuthCode directly and lands a 
   await app.waitFor("text:status authenticated");
   expect(app.shows("text:provider google")).toBe(true);
   expect(app.shows("text:user Google Native")).toBe(true);
-  // The channel call carried the provider and a CSPRNG nonce for the host to bind.
   expect(nativeRequests).toHaveLength(1);
   expect(nativeRequests[0]?.provider).toBe("google");
   expect(nativeRequests[0]?.nonce).toMatch(/^[A-Za-z0-9_-]{22}$/);
-  // Google's token endpoint saw the server code; an SDK leg has no verifier.
   const exchange = app.requests().find((request) => request.method === "POST" && request.url === GOOGLE_TOKEN);
   const form = new URLSearchParams(exchange?.body ?? "");
   expect(form.get("grant_type")).toBe("authorization_code");
@@ -1017,7 +953,6 @@ test("google's iOS native leg exchanges the serverAuthCode directly and lands a 
   expect(form.get("client_id")).toBe(CLIENT_ID);
   expect(form.get("redirect_uri")).toBe(REDIRECT);
   expect(form.get("code_verifier")).toBeNull();
-  // The native answer finished the flow alone: no browser leg ran.
   expect(authorizeCalls(app)).toHaveLength(0);
   expect(app.openedUrls()).toHaveLength(0);
   const saved = JSON.parse((hostStore.get(SESSION_KEY) as string) ?? "{}") as { accessToken?: string; refreshToken?: string; provider?: string };
@@ -1042,8 +977,6 @@ test("google's native serverAuthCode is redeemed through the broker when one is 
       },
     },
     host: {
-      // The broker is the only holder of the server client's secret, which is
-      // what a serverAuthCode is redeemed with.
       params: { brokerUrl: BROKER },
       ...hostOptions({
         store: new Map(),
@@ -1063,7 +996,6 @@ test("google's native serverAuthCode is redeemed through the broker when one is 
   expect(payload.code).toBe("broker-server-code");
   expect(payload.redirectUri).toBe(REDIRECT);
   expect(brokerRequests[0]?.body ?? "").not.toContain("client_secret");
-  // The direct token endpoint must never see a server code from the app.
   expect(app.requests().some((request) => request.url === GOOGLE_TOKEN)).toBe(false);
   expect(authorizeCalls(app)).toHaveLength(0);
 });
@@ -1104,10 +1036,8 @@ test("google's Android native leg verifies the id token for the server audience 
   await app.waitFor("text:status authenticated");
   expect(app.shows("text:provider google")).toBe(true);
   expect(app.shows("text:user Android Google")).toBe(true);
-  // Only the JWKS was fetched: an id-token leg has no token endpoint and no userinfo call.
   expect(app.requests().map((request) => request.url)).toEqual([GOOGLE_JWKS]);
   expect(authorizeCalls(app)).toHaveLength(0);
-  // The session stands on the id token: its exp is the expiry and it is the only bearer.
   const saved = JSON.parse((hostStore.get(SESSION_KEY) as string) ?? "{}") as { expiresAt?: number; accessToken?: string; idToken?: string; refreshToken?: string };
   expect(saved.expiresAt).toBe(3_600_000);
   expect(typeof saved.idToken).toBe("string");
@@ -1136,7 +1066,6 @@ test("an android google id token with a foreign nonce does not sign anyone in", 
             sub: "android-google-user",
             aud: GOOGLE_WEB_AUDIENCE,
             exp: 3600,
-            // Replay: the token's binding points somewhere else entirely.
             nonce: "nonce-replayed-from-elsewhere",
           }),
           nonce: request.nonce,
@@ -1181,7 +1110,6 @@ test("an android google id token without a configured audience is refused before
   await app.press("id:sign-in-google");
   await app.waitFor("text:error unknown");
   expect(app.shows("text:status error")).toBe(true);
-  // Fail closed before the network: no key fetch, no browser leg.
   expect(app.requests().map((request) => request.url)).toEqual([]);
   expect(authorizeCalls(app)).toHaveLength(0);
 });
@@ -1209,7 +1137,6 @@ test("apple's native leg verifies the identity token against Apple's rules and k
             aud: APPLE_BUNDLE_ID,
             email: "apple@example.com",
             exp: 3600,
-            // Apple's rule: the token's nonce claim is the HASH of the raw nonce.
             nonce: await sha256Hex(request.nonce ?? ""),
           }),
           authorizationCode: "apple-single-use-code",
@@ -1226,7 +1153,6 @@ test("apple's native leg verifies the identity token against Apple's rules and k
   expect(app.requests().map((request) => request.url)).toEqual([APPLE_JWKS]);
   expect(authorizeCalls(app)).toHaveLength(0);
   const saved = JSON.parse((hostStore.get(SESSION_KEY) as string) ?? "{}") as { authorizationCode?: string; expiresAt?: number; accessToken?: string; idToken?: string };
-  // The single-use code is kept on the record for the server (broker) exchange.
   expect(saved.authorizationCode).toBe("apple-single-use-code");
   expect(saved.expiresAt).toBe(3_600_000);
   expect(saved.accessToken).toBe(saved.idToken);
@@ -1253,7 +1179,6 @@ test("an apple identity token whose nonce claim is the raw nonce is refused", as
             sub: "apple-native-user",
             aud: APPLE_BUNDLE_ID,
             exp: 3600,
-            // The Google rule applied to Apple's token: the raw nonce, unhashed.
             nonce: request.nonce,
           }),
           authorizationCode: "apple-single-use-code",
@@ -1293,7 +1218,6 @@ test("an apple result echoing a foreign nonce is refused before any fetch", asyn
             nonce: await sha256Hex(request.nonce ?? ""),
           }),
           authorizationCode: "apple-single-use-code",
-          // The claim is right but the echo lies: fail closed.
           nonce: "a-different-nonce-entirely-xx",
         }),
       }),
@@ -1330,7 +1254,6 @@ test("facebook's native leg wraps the access token and names the user from Graph
   expect(app.shows("text:provider facebook")).toBe(true);
   expect(app.shows("text:user Facebook Native")).toBe(true);
   expect(app.shows("text:scope openid public_profile email")).toBe(true);
-  // Graph /me saw the token as the host handed it over.
   const me = app.requests().find((request) => request.url === FACEBOOK_ME);
   expect(me?.headers["authorization"]).toBe("Bearer fb-native-token");
   expect(authorizeCalls(app)).toHaveLength(0);
@@ -1381,7 +1304,6 @@ test("cancelling the native sheet leaves the state exactly as it was", async () 
   await app.waitFor("id:sign-in-google");
   await app.press("id:sign-in-google");
   await app.waitFor("text:status idle");
-  // No error report, no session, no store write, and no browser leg either.
   expect(app.shows("id:error")).toBe(false);
   expect(app.shows("id:sign-in-google")).toBe(true);
   expect(hostStore.has(SESSION_KEY)).toBe(false);
@@ -1414,9 +1336,7 @@ test("cancelling a native sign-in over a restored session keeps that session", a
     },
   });
   await app.waitFor("text:status authenticated");
-  // The native channel was attempted (and its sheet dismissed) before the asserts below.
   await app.waitUntil(() => nativeRequests.length > 0);
-  // The cancel restored the sign-in's starting point: the restored session, not an error.
   expect(app.shows("text:provider mock")).toBe(true);
   expect(app.shows("id:error")).toBe(false);
   expect(app.shows("text:status error")).toBe(false);
@@ -1450,9 +1370,6 @@ test("a native SDK failure is an error, not a browser fallback", async () => {
   expect(app.openedUrls()).toHaveLength(0);
 });
 
-// Android's NativeSignInModule serves only google and facebook; this is its
-// unknown-provider rejection verbatim (NativeSignInModule.kt, wrapped in an
-// IllegalArgumentException and delivered with code ERR_NSH_HOST_ERROR).
 const androidUnknownProvider = (request: NativeSignInRequest): never => {
   throw new Error(`auth.nativeSignIn: unknown provider "${request.provider}" (known: google, facebook)`);
 };
@@ -1472,8 +1389,6 @@ test("apple on an android-shaped host falls back to the browser, google stays na
         return {
           body: {
             accessToken: "apple-browser-access",
-            // The broker signs for Apple's browser flow; the nonce claim must
-            // be the one the authorize URL carried or verification refuses.
             idToken: await signIdToken(keys, {
               iss: "https://appleid.apple.com",
               sub: "apple-browser-user",
@@ -1488,7 +1403,6 @@ test("apple on an android-shaped host falls back to the browser, google stays na
           },
         };
       },
-      // signOut of the apple session revokes through the broker too.
       [`POST ${BROKER}/revoke`]: { body: {} },
       [`GET ${APPLE_JWKS}`]: { body: { keys: [{ ...keys.publicJwk, ...NATIVE_KEYS }] } },
       [`GET ${GOOGLE_JWKS}`]: { body: { keys: [{ ...keys.publicJwk, ...NATIVE_KEYS }] } },
@@ -1521,26 +1435,17 @@ test("apple on an android-shaped host falls back to the browser, google stays na
   await app.waitFor("id:sign-in-apple");
   await app.press("id:sign-in-apple");
   await app.waitFor("text:status authenticated");
-  // The fallback built Apple's real authorize URL (form_post, no PKCE) and
-  // completed through the broker; reaching a session proves the id token's
-  // nonce claim matched the nonce the core sent, or verification would have
-  // refused it.
   expect(authorizeUrl).toMatch(authorizePattern("apple"));
   expect(app.shows("text:provider apple")).toBe(true);
   expect(app.shows("text:user Apple Browser User")).toBe(true);
   expect(nativeRequests.map((request) => request.provider)).toEqual(["apple"]);
   expect(authorizeCalls(app)).toHaveLength(1);
-  // Apple has no PKCE and no secret may ride along: the exchange carries the
-  // bare code and redirect to the broker.
   const exchange = JSON.parse(brokerBodies[0] ?? "{}") as Record<string, unknown>;
   expect(exchange.provider).toBe("apple");
   expect(exchange.code).toBe("apple-fallback-code");
   expect(exchange.codeVerifier).toBeUndefined();
   expect(brokerBodies[0] ?? "").not.toContain("client_secret");
 
-  // Back to the buttons: the same host still serves google's native leg —
-  // the rejection class is per provider, never a whole-channel verdict. The
-  // Android id-token path names the user from the token's own claims.
   await app.press("id:sign-out-anytime");
   await app.waitFor("text:status idle");
   await app.press("id:sign-in-google");
@@ -1560,8 +1465,6 @@ test("a channel-prefixed configuration failure is still an error, not a browser 
     host: hostOptions({
       store: hostStore,
       onAuthorize: (url) => url,
-      // iOS's own prefixed failure shape: the channel answered, the leg is
-      // misconfigured — nothing about the provider is absent.
       nativeSignIn: () => {
         throw new Error("auth.nativeSignIn google: GIDClientID missing from Info.plist");
       },
@@ -1605,8 +1508,6 @@ test("a host whose embedder predates the native channel falls back to the browse
         body: { sub: "fallback-user", name: "Fallback User", email: "fallback@example.com", picture: "https://google.example/avatar.png" },
       },
     },
-    // No nativeSignIn handler: the engine answers that the embedder handles no
-    // such name, and the core must complete the sign-in in the browser.
     host: hostOptions({
       store: hostStore,
       onAuthorize: (url) => {
@@ -1636,7 +1537,6 @@ test("an explicit native-only signIn on a host without the channel reports no_la
   await app.press("id:sign-in-native-facebook");
   await app.waitFor("text:error no_launcher");
   expect(app.shows("text:status error")).toBe(true);
-  // Explicit native-only means no silent browser leg.
   expect(authorizeCalls(app)).toHaveLength(0);
   expect(app.openedUrls()).toHaveLength(0);
 });
@@ -1649,6 +1549,5 @@ test("an explicit native-only signIn on a hostless surface reports no_launcher",
   await app.press("id:sign-in-native-facebook");
   await app.waitFor("text:error no_launcher");
   expect(app.shows("text:status error")).toBe(true);
-  // No host means no browser fallback either: the caller asked for native only.
   expect(app.openedUrls()).toHaveLength(0);
 });

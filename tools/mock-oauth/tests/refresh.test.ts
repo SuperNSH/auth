@@ -14,7 +14,6 @@ describe("refresh token rotation (single-use)", () => {
       expect(first.body.refresh_token).not.toBe(flow.token.body.refresh_token);
       expect(first.body.access_token).not.toBe(flow.token.body.access_token);
 
-      // reuse of the spent refresh token: revoked, and the rotated one is dead too
       const reuse = await postForm(url(m, "google", "token"), {
         grant_type: "refresh_token",
         refresh_token: flow.token.body.refresh_token,

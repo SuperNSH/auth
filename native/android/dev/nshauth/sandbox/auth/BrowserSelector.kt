@@ -27,77 +27,39 @@ import android.content.pm.ResolveInfo
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsService
 
-/**
- * Matches a [BrowserDescriptor]; upstream's matcher interface (a single method,
- * so a `fun interface` here).
- */
 fun interface BrowserMatcher {
     fun matches(descriptor: BrowserDescriptor): Boolean
 }
 
-/**
- * Matches every full browser. The upstream default when no allow-list is
- * configured, and what this host uses: it deliberately does not pin browser
- * versions or signatures.
- */
 object AnyBrowserMatcher : BrowserMatcher {
     override fun matches(descriptor: BrowserDescriptor): Boolean = true
 }
 
-/**
- * Utility class to obtain the browser package name to be used for launching an
- * authorization flow in a browser. It prioritizes browsers which support
- * [custom tabs](https://developer.chrome.com/multidevice/android/customtabs). To mitigate
- * man-in-the-middle attacks by malicious apps pretending to be browsers for the specific URI we
- * query, only those which are registered as a handler for _all_ HTTP and HTTPS URIs will be
- * used.
- */
 internal object BrowserSelector {
 
     private const val SCHEME_HTTP = "http"
     private const val SCHEME_HTTPS = "https"
 
-    /**
-     * The service we expect to find on a web browser that indicates it supports custom tabs.
-     */
     private val ACTION_CUSTOM_TABS_CONNECTION = CustomTabsService.ACTION_CUSTOM_TABS_CONNECTION
 
-    /**
-     * Intent for querying installed web browsers as seen at
-     * https://cs.android.com/android/platform/superproject/+/master:packages/modules/Permission/PermissionController/src/com/android/permissioncontroller/role/model/BrowserRoleBehavior.java
-     */
     private val BROWSER_INTENT: Intent = Intent()
         .setAction(Intent.ACTION_VIEW)
         .addCategory(Intent.CATEGORY_BROWSABLE)
         .setData(Uri.fromParts("http", "", null))
 
-    /**
-     * Retrieves the full list of browsers installed on the device. Two entries will exist
-     * for each browser that supports custom tabs, with the [BrowserDescriptor.useCustomTab]
-     * flag set to `true` in one and `false` in the other. The list is in the
-     * order returned by the package manager, so indirectly reflects the user's preferences
-     * (i.e. their default browser, if set, should be the first entry in the list).
-     */
-    @Suppress("DEPRECATION") // GET_SIGNATURES, as upstream
+    @Suppress("DEPRECATION")
     fun getAllBrowsers(context: Context): List<BrowserDescriptor> {
         val pm = context.packageManager
         val browsers = ArrayList<BrowserDescriptor>()
         var defaultBrowserPackage: String? = null
 
-        // When requesting all matching activities for an intent from the package manager,
-        // the user's preferred browser is not guaranteed to be at the head of this list.
-        // Therefore, the preferred browser must be separately determined and the resultant
-        // list of browsers reordered to restored this desired property.
         pm.resolveActivity(BROWSER_INTENT, 0)?.let {
             defaultBrowserPackage = it.activityInfo.packageName
         }
-        // GET_RESOLVED_FILTER or MATCH_ALL: the filters are read below, and the SDK
-        // floor (28) is above the MATCH_ALL introduction (23), so no version gate.
         val queryFlag = PackageManager.GET_RESOLVED_FILTER or PackageManager.MATCH_ALL
         val resolvedActivityList = pm.queryIntentActivities(BROWSER_INTENT, queryFlag)
 
         for (info in resolvedActivityList) {
-            // ignore handlers which are not browsers
             if (!isFullBrowser(info)) {
                 continue
             }
@@ -113,8 +75,6 @@ internal object BrowserSelector {
                 if (hasWarmupService(pm, info.activityInfo.packageName)) {
                     val customTabBrowserDescriptor = BrowserDescriptor(packageInfo, true)
                     if (isDefaultBrowser) {
-                        // If the default browser is having a WarmupService,
-                        // will it be added to the beginning of the list.
                         browsers.add(defaultBrowserIndex, customTabBrowserDescriptor)
                         defaultBrowserIndex++
                     } else {
@@ -124,30 +84,17 @@ internal object BrowserSelector {
 
                 val fullBrowserDescriptor = BrowserDescriptor(packageInfo, false)
                 if (isDefaultBrowser) {
-                    // The default browser is added to the beginning of the list.
-                    // If there is support for Custom Tabs, will the one disabling Custom Tabs
-                    // be added as the second entry.
                     browsers.add(defaultBrowserIndex, fullBrowserDescriptor)
                 } else {
                     browsers.add(fullBrowserDescriptor)
                 }
             } catch (_: PackageManager.NameNotFoundException) {
-                // a descriptor cannot be generated without the package info
             }
         }
 
         return browsers
     }
 
-    /**
-     * Searches through all browsers for the best match based on the supplied browser matcher.
-     * Custom tab supporting browsers are preferred, if the matcher permits them, and browsers
-     * are evaluated in the order returned by the package manager, which should indirectly match
-     * the user's preferences.
-     *
-     * @return The descriptor recommended to use for the authorization flow, or null when
-     * no full browser matches (the caller must not launch into nothing).
-     */
     fun select(context: Context, browserMatcher: BrowserMatcher): BrowserDescriptor? {
         val allBrowsers = getAllBrowsers(context)
         var bestMatch: BrowserDescriptor? = null
@@ -157,13 +104,10 @@ internal object BrowserSelector {
             }
 
             if (browser.useCustomTab) {
-                // directly return the first custom tab supporting browser that is matched
                 return browser
             }
 
             if (bestMatch == null) {
-                // store this as the best match for use if we don't find any matching
-                // custom tab supporting browsers
                 bestMatch = browser
             }
         }
@@ -179,7 +123,6 @@ internal object BrowserSelector {
     }
 
     private fun isFullBrowser(resolveInfo: ResolveInfo): Boolean {
-        // The filter must match ACTION_VIEW, CATEGORY_BROWSEABLE, and at least one scheme,
         val filter = resolveInfo.filter
         if (filter == null ||
             !filter.hasAction(Intent.ACTION_VIEW) ||
@@ -189,12 +132,10 @@ internal object BrowserSelector {
             return false
         }
 
-        // The filter must not be restricted to any particular set of authorities
         if (filter.authoritiesIterator() != null) {
             return false
         }
 
-        // The filter must support both HTTP and HTTPS.
         var supportsHttp = false
         var supportsHttps = false
         val schemeIter = filter.schemesIterator()
@@ -208,7 +149,6 @@ internal object BrowserSelector {
             }
         }
 
-        // at least one of HTTP or HTTPS is not supported
         return false
     }
 }

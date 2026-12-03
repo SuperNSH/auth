@@ -1,12 +1,5 @@
 import http from "node:http";
 
-// Reference token broker for confidential clients (e.g. GitHub's web flow, which
-// still needs client_secret at the token endpoint). Exposes exactly one route:
-// POST /token {code, code_verifier, redirect_uri} -> provider token response.
-//
-// The client secret lives only in the environment; it is never written to disk
-// or logs, and request/response bodies are never logged either.
-
 export function startBroker({ port = 0, tokenUrl, clientId, clientSecret, log = (msg) => console.log(msg) } = {}) {
   if (!clientSecret) {
     throw new Error(
@@ -28,7 +21,6 @@ export function startBroker({ port = 0, tokenUrl, clientId, clientSecret, log = 
 
   return new Promise((resolve, reject) => {
     server.on("error", reject);
-    // loopback only: the broker serves the app owner's own machine
     server.listen(port, "127.0.0.1", () => {
       const addr = server.address();
       resolve({
@@ -79,7 +71,6 @@ async function handle(req, res, { tokenUrl, clientId, clientSecret, log }) {
       method: "POST",
       headers: {
         "content-type": "application/x-www-form-urlencoded",
-        // GitHub answers form-encoded unless this header asks for JSON
         accept: "application/json",
       },
       body: form,
@@ -92,7 +83,6 @@ async function handle(req, res, { tokenUrl, clientId, clientSecret, log }) {
   }
 
   const text = await upstream.text();
-  // log carries no token, code or verifier — only method, outcome and latency
   log(`POST /token -> ${upstream.status} ${Date.now() - started}ms`);
 
   res.writeHead(upstream.status, { "content-type": "application/json; charset=utf-8" });

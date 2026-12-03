@@ -1,7 +1,3 @@
-//! The loopback callback server: binds 127.0.0.1 (OS-assigned port unless
-//! pinned) and hands the first valid `/callback` request of a sign-in to
-//! that flow.
-
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,28 +5,17 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 const CALLBACK_PATH: &str = "/callback";
-/// A silent client must not hold a connection open for long.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REQUEST_BYTES: usize = 8192;
 
 pub(crate) struct CallbackServer {
     port: u16,
-    /// The current flow's sender; `None` means no sign-in is waiting, and a
-    /// connection then gets a "nothing is pending" page. `take`d on use, so
-    /// one registration serves exactly one callback.
     registration: Mutex<Option<mpsc::Sender<String>>>,
-    /// Set by `cancel()`; the accept loop checks it after each connection.
     cancelled: AtomicBool,
-    /// Signalled when the accept loop has exited and the listener is closed.
     closed_receiver: Mutex<mpsc::Receiver<()>>,
 }
 
 impl CallbackServer {
-    /// Binds 127.0.0.1. `None` lets the OS assign a free port, which every
-    /// loopback provider in `docs/providers.md` accepts; `Some(port)` pins an
-    /// exact port for providers that require a pre-registered one (the
-    /// fixed-port option of tauri-plugin-oauth 2.1.0, MIT OR Apache-2.0).
-    /// Path, method, Host, byte cap and timeout checks apply either way.
     pub(crate) fn bind(fixed_port: Option<u16>) -> std::io::Result<Arc<Self>> {
         let listener = TcpListener::bind(("127.0.0.1", fixed_port.unwrap_or(0)))?;
         let port = listener.local_addr()?.port();
@@ -51,40 +36,27 @@ impl CallbackServer {
         Ok(server)
     }
 
-    /// The redirect URI registered for this run, as the providers see it.
     pub(crate) fn redirect_uri(&self) -> String {
         format!("http://127.0.0.1:{port}{CALLBACK_PATH}", port = self.port)
     }
 
-    /// The receiver the current flow waits on.
     pub(crate) fn register(&self) -> mpsc::Receiver<String> {
         let (sender, receiver) = mpsc::channel();
         *self.lock() = Some(sender);
         receiver
     }
 
-    /// Retires the current registration: a callback that arrives now finds
-    /// nothing pending and is dropped.
     pub(crate) fn clear(&self) {
         *self.lock() = None;
     }
 
-    /// Stops the accept loop: the flag goes up first, then a connection to
-    /// our own listener unblocks the pending `accept` (tauri-plugin-oauth
-    /// 2.1.0's `cancel(port)` shutdown, MIT OR Apache-2.0). The loop exits
-    /// once the connection being handled returns; the port closes with the
-    /// listener. Callbacks arriving after this are refused.
     pub(crate) fn cancel(&self) {
         if self.cancelled.swap(true, Ordering::SeqCst) {
             return;
         }
-        // A failed connect means the listener is already gone; the loop sees
-        // the flag on its next iteration either way.
         let _ = TcpStream::connect(("127.0.0.1", self.port));
     }
 
-    /// Blocks until the accept loop has exited and the port is closed, or
-    /// `timeout` elapses. Hosts and tests await this instead of guessing.
     pub(crate) fn wait_closed(&self, timeout: Duration) -> bool {
         let receiver = self
             .closed_receiver
@@ -104,8 +76,6 @@ impl CallbackServer {
     }
 }
 
-/// The human-facing reason a bind failed, distinguishing a pinned
-/// `--redirect-port` from the usual OS-assigned bind.
 pub(crate) fn bind_error(fixed_port: Option<u16>, error: &std::io::Error) -> String {
     match fixed_port {
         Some(port) => format!(
@@ -117,8 +87,6 @@ pub(crate) fn bind_error(fixed_port: Option<u16>, error: &std::io::Error) -> Str
 
 fn accept_loop(listener: TcpListener, server: Arc<CallbackServer>) {
     for stream in listener.incoming() {
-        // The cancel connection is dropped unread; its only job is waking
-        // accept so the listener can close.
         if server.cancelled.load(Ordering::SeqCst) {
             break;
         }
@@ -155,8 +123,6 @@ fn handle_connection(mut stream: TcpStream, server: &CallbackServer) {
     let method = parts.next().unwrap_or_default();
     let target = parts.next().unwrap_or_default();
     let path = target.split('?').next().unwrap_or_default();
-    // A Host that is not this listener is a rebinding probe, not a browser
-    // following the registered redirect.
     let host = format!("host: 127.0.0.1:{}", server.port);
     let host_ok = head.lines().any(|line| line.eq_ignore_ascii_case(&host));
     if method != "GET" {
@@ -166,7 +132,6 @@ fn handle_connection(mut stream: TcpStream, server: &CallbackServer) {
     } else if !host_ok {
         respond(&mut stream, "403 Forbidden", &not_found());
     } else {
-        // The query string is passed on percent-encoded, as it arrived.
         let callback_url = format!("http://127.0.0.1:{}{target}", server.port);
         let delivered = server
             .lock()
@@ -217,8 +182,6 @@ mod tests {
     use std::io::BufReader;
     use std::net::SocketAddr;
 
-    /// One HTTP exchange against the bound server; returns status, body and
-    /// a reader over the rest.
     fn exchange(server: &CallbackServer, request: &str) -> (u16, String) {
         let mut stream = TcpStream::connect(("127.0.0.1", server.port)).expect("connect");
         stream.write_all(request.as_bytes()).expect("write");
@@ -270,9 +233,7 @@ mod tests {
         let url = receiver
             .recv_timeout(Duration::from_secs(2))
             .expect("callback URL");
-        // The query is handed on percent-encoded, exactly as it arrived.
         assert_eq!(url, format!("http://127.0.0.1:{port}/callback?{query}"));
-        // Single use: a second request finds nothing pending.
         let (_status, body) = exchange(
             &server,
             &request(&format!("127.0.0.1:{port}"), "/callback?x=1"),
@@ -289,7 +250,6 @@ mod tests {
         let host = format!("127.0.0.1:{port}");
         let (status, _) = exchange(&server, &request(&host, "/other?code=1"));
         assert_eq!(status, 404);
-        // A Host that is not this listener is a rebinding probe.
         let (status, _) = exchange(&server, &request("evil.example.test", "/callback?code=1"));
         assert_eq!(status, 403);
         let (status, _) = exchange(
@@ -306,9 +266,6 @@ mod tests {
         let server = CallbackServer::bind(None).expect("bind");
         let port = server.port;
         let receiver = server.register();
-        // One handled exchange puts the loop back into a blocking accept;
-        // that pending accept is what cancel() must wake. No probe
-        // connections follow: cancel() itself has to do the unblocking.
         let host = format!("127.0.0.1:{port}");
         let _ = exchange(&server, &request(&host, "/nothing"));
         std::thread::sleep(Duration::from_millis(50));
@@ -317,19 +274,16 @@ mod tests {
             server.wait_closed(Duration::from_secs(2)),
             "accept loop did not end after cancel()"
         );
-        // With the loop gone the listener is dropped: connects are refused.
         let address: SocketAddr = format!("127.0.0.1:{port}").parse().expect("address");
         assert!(
             TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_err(),
             "the port stayed open after cancel()"
         );
-        // A cancelled server delivers nothing, not even to a live registration.
         assert!(receiver.recv_timeout(Duration::from_millis(100)).is_err());
     }
 
     #[test]
     fn a_pinned_port_binds_and_serves_the_callback_on_it() {
-        // A port that is free right now, released for the pinned bind.
         let probe = TcpListener::bind(("127.0.0.1", 0)).expect("probe bind");
         let port = probe.local_addr().expect("probe addr").port();
         drop(probe);
@@ -366,7 +320,6 @@ mod tests {
         assert!(message.contains(&format!("127.0.0.1:{port}")), "{message}");
         assert!(message.contains("--redirect-port"), "{message}");
         assert!(message.contains("already in use"), "{message}");
-        // Held only by the test's own listener; released at scope end.
         drop(holder);
     }
 }

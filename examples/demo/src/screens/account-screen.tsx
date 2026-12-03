@@ -1,5 +1,3 @@
-// The session screen: status line, package user, userinfo profile through
-// nsh-query, the tokens readout, and refresh/sign-out.
 import { Text, View } from "nsh";
 import { authConfig, claimInfo, refreshSession, session, status, user } from "../auth";
 import { contact } from "../store";
@@ -12,14 +10,9 @@ export function AccountScreen(props: { onSignOut: () => void }) {
   const config = authConfig();
   const profile = createProfileQuery({
     baseUrl: config.mockBaseUrl,
-    // One mock realm per provider (tools/mock-oauth route table, mirrored by
-    // the package's provider config): mock -> /mock, oidc -> /oidc. A session
-    // from a real provider has no realm here, and its profile read fails —
-    // honestly shown by the card's error state.
     provider: () => session()?.provider,
     token: () => session()?.accessToken ?? undefined,
   });
-  // A closure, not a body snapshot: refresh swaps the session and the readout follows.
   const claims = () => claimInfo();
   const refresh = () => {
     profile.refetch();

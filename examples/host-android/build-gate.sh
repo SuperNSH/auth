@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Gate for examples/host-android: build the demo bundle with the demo's own
-# documented command, embed it as APK assets, then build the host APK with
-# Gradle. Fails on the first error; safe to re-run.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -9,7 +6,6 @@ cd "$(dirname "$0")"
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 BREW_PREFIX="$(brew --prefix 2>/dev/null || echo /opt/homebrew)"
-# The upstream installer's ~/.nsh/bin comes before Homebrew, whose nsh is still 0.4.0.
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$HOME/.nsh/bin:$BREW_PREFIX/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 [ -x "$JAVA_HOME/bin/java" ] || { echo "error: Android Studio JBR not found at $JAVA_HOME" >&2; exit 1; }
@@ -22,13 +18,8 @@ esac
 [ -f gradle/wrapper/gradle-wrapper.jar ] || { echo "error: gradle/wrapper/gradle-wrapper.jar is missing" >&2; exit 1; }
 [ -x ./gradlew ] || chmod +x ./gradlew
 
-# AGP reads the SDK path from here; machine-local, gitignored.
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 
-# The nsh AARs are not vendored in the repository; copy the pinned 0.8.0 pair.
-# tools/fetch-nsh-embed.sh downloads nsh-embed-android.zip from the v0.8.0
-# release once, sha256-checked, into the git-ignored .nsh-embed/0.8.0/android.
-# Set NSH_EMBED_ANDROID to use AARs from elsewhere.
 NSH_EMBED="${NSH_EMBED_ANDROID:-$(../../tools/fetch-nsh-embed.sh android)}"
 [ -f "$NSH_EMBED/nsh.aar" ] || { echo "error: $NSH_EMBED/nsh.aar not found" >&2; exit 1; }
 [ -f "$NSH_EMBED/nsh-dev.aar" ] || { echo "error: $NSH_EMBED/nsh-dev.aar not found" >&2; exit 1; }
@@ -39,12 +30,6 @@ cp -f "$NSH_EMBED/nsh-dev.aar" app/libs/nsh-dev.aar
 DEMO_DIR="$(cd .. && pwd)/demo"
 [ -d "$DEMO_DIR" ] || { echo "error: examples/demo does not exist yet" >&2; exit 1; }
 
-# The demo's documented embed command: in a fenced README block, the line
-# naming host-android (the demo documents iOS and Android embeds side by side
-# and lists an unrelated debug `nsh build` earlier), else the first `nsh build`
-# line, else the standard release build. Keep in sync with the same logic in
-# app/build.gradle.kts (the Gradle task embeds a fresh bundle on a bare
-# ./gradlew run too).
 DEMO_CMD="$(awk '
     /^[[:space:]]*```/ { inblock = !inblock; next }
     inblock && /nsh build/ {
@@ -55,15 +40,10 @@ DEMO_CMD="$(awk '
 ' "$DEMO_DIR/README.md" 2>/dev/null || true)"
 DEMO_CMD="${DEMO_CMD:-nsh build --release}"
 
-# 1. Build the demo bundle (its output lands wherever the demo documents,
-#    default .nsh/out).
 echo "== demo bundle: $DEMO_CMD (cwd $DEMO_DIR)"
 MARK="$(mktemp)"
 (cd "$DEMO_DIR" && bash -c "$DEMO_CMD")
 
-# 2. Embed the freshest bundle produced by that run as app/src/main/assets/nsh.
-#    Freshness is compared in whole seconds (`-nt` misses a build that lands in
-#    the same second as MARK); a bundle from before the run is still excluded.
 ASSETS_NSH="app/src/main/assets/nsh"
 MARK_MTIME="$(stat -f %m "$MARK")"
 BUNDLE="$(find "$DEMO_DIR" \( -name node_modules -o -name .git -o -name .gradle \) -prune -o \
@@ -74,7 +54,6 @@ BUNDLE="$(find "$DEMO_DIR" \( -name node_modules -o -name .git -o -name .gradle 
       done \
     | sort -k1,1rn -k2,2 | head -1 | cut -f2-)"
 if [ -z "$BUNDLE" ]; then
-  # The demo command may target the assets directory directly.
   if [ -f "$ASSETS_NSH/bundle.nshc" ] && [ "$(stat -f %m "$ASSETS_NSH/bundle.nshc")" -ge "$MARK_MTIME" ]; then
     echo "== bundle already embedded at $ASSETS_NSH"
   else
@@ -91,7 +70,6 @@ else
 fi
 rm -f "$MARK"
 
-# 3. Build the host APK (preBuild re-verifies libs and embeds a fresh bundle).
 ./gradlew assembleDebug
 
 echo "== APK: $PWD/app/build/outputs/apk/debug/app-debug.apk"

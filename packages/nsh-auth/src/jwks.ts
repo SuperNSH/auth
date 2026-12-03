@@ -3,7 +3,6 @@ import { AuthError } from "./errors";
 
 const RS256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
 
-// A subset of the runtime's JsonWebKey, which it imports structurally (kid is extra).
 export interface Jwk {
   kty?: string;
   kid?: string;
@@ -48,7 +47,6 @@ export interface VerifyOptions {
   nowMs: () => number;
 }
 
-/** RS256-verifies an id token against the provider's JWKS, then checks its claims. Returns the claims. */
 export async function verifyIdToken(options: VerifyOptions): Promise<Record<string, unknown>> {
   const jwt = decodeJwt(options.idToken);
   if (jwt.header.alg !== "RS256") {

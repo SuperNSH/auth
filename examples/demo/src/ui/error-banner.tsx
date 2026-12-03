@@ -1,4 +1,3 @@
-// An auth failure: the machine-readable code first, the human message under it.
 import { Text, View } from "nsh";
 
 export function ErrorBanner(props: { code: string; message?: string }) {

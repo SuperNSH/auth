@@ -1,8 +1,3 @@
-// The full mock loop through the demo's UI. The test file's imports are a
-// separate module instance from the running app's (verified by probe on
-// 0.4.0), so everything goes through the UI, the stubbed network, and the host
-// the test plays: open({ host }) answers auth.authorize/auth.store.*, and
-// app.host.send feeds the redirect event where a flow needs it.
 import { expect, open, test } from "nsh/test";
 import type { App, StubRequest, StubResponse } from "nsh/test";
 import { CLIENT_ID, MOCK_BASE_URL, MOCK_BASE_URL_STORAGE_KEY, REDIRECT_URI, SCOPES } from "./src/dev/fixtures";
@@ -34,8 +29,6 @@ interface Keys {
 
 let keysPromise: Promise<Keys> | null = null;
 
-// One RS256 keypair per run: the stub JWKS publishes its public half and the
-// stubbed token endpoint signs id tokens with the private half.
 function rsaKeys(): Promise<Keys> {
   keysPromise ??= (async () => {
     const pair = await crypto.subtle.generateKey(
@@ -57,7 +50,6 @@ async function signIdToken(keys: Keys, claims: Record<string, unknown>): Promise
   return `${input}.${segmentBytes(new Uint8Array(signature))}`;
 }
 
-// The mock's scripted answers; each test sets what its scenario needs first.
 const scenario = {
   nonce: "",
   code: "sandbox-code",
@@ -82,7 +74,6 @@ function tokenAnswer(keys: Keys, request: StubRequest, base = MOCK_BASE_URL): St
     };
   }
   if (scenario.expiredCode) {
-    // The core maps invalid_grant + an expired description to expired_code.
     return { status: 400, body: { error: "invalid_grant", error_description: "authorization code has expired" } };
   }
   return (async () => ({
@@ -115,14 +106,10 @@ function mockRoutes(keys: Keys, base = MOCK_BASE_URL): Network {
   };
 }
 
-// The test plays the embedding host: it catches the redirect (auth.authorize
-// answers {callbackUrl}) and keeps the session in its secure store.
 function hostHandlers(onAuthorize: (url: string) => string, store: Map<string, unknown>) {
   return {
     "auth.authorize": async ({ url }: { url: string }) => ({ callbackUrl: onAuthorize(url) }),
     "auth.store.save": async ({ key, value }: { key: string; value: unknown }) => {
-      // Real hosts store text (Android's contract); the harness delivers the
-      // nested session value the same way, so parse before asserting.
       const parsed = typeof value === "string" ? JSON.parse(value) : value;
       store.set(key, parsed);
       return null;
@@ -169,7 +156,6 @@ function authorizeParts(url: string): { state: string; nonce: string | null; cha
   return { state: params.get("state") ?? "", nonce: params.get("nonce"), challenge: params.get("code_challenge") ?? "" };
 }
 
-// The exact authorize URL the mock provider must see, with the random values filled in.
 function expectedMockAuthorizeUrl(values: { state: string; nonce: string; challenge: string }, base = MOCK_BASE_URL): string {
   const params = new URLSearchParams();
   params.set("response_type", "code");
@@ -246,7 +232,6 @@ test("no host: the authorize URL opens, and the paste-back finishes the loop", a
   await app.press("role:button[Finish sign-in]");
   await app.waitFor("text:Status: authenticated");
   expect(app.shows("role:button[Sign out]")).toBe(true);
-  // The ID-token claims table shows the address once; the profile card (nsh-query) shows it again.
   await app.waitUntil(() => app.count("text:sandbox@example.com") === 2);
 });
 
@@ -314,8 +299,6 @@ test("refresh updates the session and reloads the profile", async () => {
   await app.press("role:button[Refresh session]");
   await app.waitFor("text:Access token: …cond");
   expect(app.shows("text:Status: authenticated")).toBe(true);
-  // One userinfo GET comes from the package's sign-in flow, one from the
-  // profile query's first load, one from its forced refetch at refresh.
   const profileLoads = app.requests().filter((entry) => entry.url === `${MOCK_BASE_URL}/mock/userinfo`);
   expect(profileLoads.length).toBe(3);
 });
@@ -374,8 +357,6 @@ test("the saved contact email shows as the account's contact", async () => {
 test("a bare relaunch reuses the persisted mock base", async () => {
   const keys = await rsaKeys();
   scenario.reset();
-  // No launch extras and no auth.config answer: only the Storage layer knows
-  // the emulator base a previous device-phase run resolved.
   const { app } = await openWithHost(
     mockRoutes(keys, EMULATOR_MOCK),
     {
@@ -386,7 +367,6 @@ test("a bare relaunch reuses the persisted mock base", async () => {
     },
     { [MOCK_BASE_URL_STORAGE_KEY]: EMULATOR_MOCK },
   );
-  // A bare relaunch has no autoStart: the user presses the provider button.
   await app.waitFor("role:button[Sign in with Mock]");
   await app.press("role:button[Sign in with Mock]");
   const call = app.host.calls().find((entry) => entry.name === "auth.authorize");
@@ -395,7 +375,6 @@ test("a bare relaunch reuses the persisted mock base", async () => {
   await app.waitFor("text:Status: authenticated");
   const userinfo = app.requests().find((entry) => entry.url === `${EMULATOR_MOCK}/mock/userinfo`);
   expect(userinfo?.url).toBe(`${EMULATOR_MOCK}/mock/userinfo`);
-  // The resolved base persists for later bare relaunches (plain Storage).
   expect(app.storage()[MOCK_BASE_URL_STORAGE_KEY]).toBe(EMULATOR_MOCK);
 });
 
@@ -418,11 +397,9 @@ test("host params and auth.config drive mockBaseUrl and autoStart", async () => 
   expect(app.shows("text:Sandbox User")).toBe(true);
   const userinfo = app.requests().find((entry) => entry.url === `${EMULATOR_MOCK}/mock/userinfo`);
   expect(userinfo?.url).toBe(`${EMULATOR_MOCK}/mock/userinfo`);
-  // The resolved base persists for later bare relaunches (plain Storage).
   expect(app.storage()[MOCK_BASE_URL_STORAGE_KEY]).toBe(EMULATOR_MOCK);
 });
 
-/** Signs in through the embedded host path and lands on the account screen. */
 async function signedInWithHost(keys: Keys, options?: { contact?: string }): Promise<App> {
   const { app } = await openWithHost(mockRoutes(keys), {
     onAuthorize: (url) => {
