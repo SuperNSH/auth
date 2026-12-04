@@ -7,7 +7,7 @@ single-flight refresh, sign-out with token revocation, and secure token storage 
 NSH targets — iOS, Android, macOS, Windows, Linux and the web.
 
 There are two versions with the same behavior, like its sibling libraries
-`nsh-query` and `nsh-form` (separate repositories; both require NSH 0.6.0):
+`nsh-query` and `nsh-form` (separate repositories; both require NSH 0.8.0):
 
 | Version | Path | For |
 |---|---|---|
@@ -103,7 +103,7 @@ the host's loopback listener catches the redirect, and the window shows the sign
 Custom Tabs — they need Xcode and the Android SDK respectively; see their READMEs. On iOS and
 Android, restarting the app restores the session from secure storage.
 
-**Path B — the hostless demo, and what it cannot do.** A bare TSX app on NSH 0.6.0 can receive the
+**Path B — the hostless demo, and what it cannot do.** A bare TSX app on NSH 0.8.0 can receive the
 redirect as a link of a scheme it claims: the demo's `nsh.json` lists `"schemes":
 ["nsh.auth.sandbox"]`, and the core listens with `UrlScheme.on("open")` while a hostless sign-in
 waits. Headless tests prove that path (`app.openWithUrl(..)`); no device run of it exists yet, so
@@ -150,7 +150,7 @@ handing the session's ID token to the Firebase credential API. Nothing to config
 
 ## Honest limits
 
-- A TSX app packaged with no embedding host starts a flow with `openUrl` and, on NSH 0.6.0, can
+- A TSX app packaged with no embedding host starts a flow with `openUrl` and, on NSH 0.8.0, can
   receive the redirect through `UrlScheme` when `nsh.json` claims the redirect scheme; that path
   is covered by headless tests only, not by a device run. Where it does not apply (the web, where
   the demo's mock button reports `no_launcher`, or an app that does not claim the scheme) a loop
