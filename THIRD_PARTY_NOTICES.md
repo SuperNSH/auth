@@ -52,7 +52,7 @@ same commit.
   - Refresh/expiry semantics (upstream `OIDAuthState`): a 60-second expiry
     tolerance and keep-if-absent refresh-token rotation (a refresh response
     without `refresh_token` keeps the previous one) in the shared core,
-    `crates/nsh-auth` and `packages/nsh-auth`.
+    the root crate (`src/`) and `tsx/`.
 - Local changes: adaptation record, not a modification of upstream files. Basis
   = upstream commit `dfbb0e0`; changes = the three behaviors above,
   reimplemented from scratch in this repository's own code. Because no upstream
@@ -382,7 +382,7 @@ SOFTWARE.
 - Source: https://github.com/open-source-cooperative/keyring-rs (the 4.x
   workspace; each crate's license verified on crates.io, 2026-11-07). Used by
   the desktop secure-storage path behind the `SessionStore` trait
-  (`crates/nsh-auth`).
+  (the root `nsh-auth` crate).
 - License: MIT OR Apache-2.0 (all four crates). Both texts ship upstream
   (`LICENSE-MIT`, `LICENSE-APACHE`) and are distributed with the crates by
   cargo itself, so they are not duplicated here. Choice recorded per

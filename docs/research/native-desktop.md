@@ -12,7 +12,7 @@ claims carry their URL.
 
 Starting points in this repo:
 
-- The store seam: `crates/nsh-auth/src/store.rs` — `trait SessionStore` with
+- The store seam: `src/store.rs` — `trait SessionStore` with
   `save/load/clear`, plus `MemoryStore` and `JsonFileStore` (0600 files,
   mode set at creation, no write-then-chmod window).
 - The desktop store: `examples/host-desktop/src/session_store.rs` picks
@@ -59,7 +59,7 @@ OS encrypts the credential blob for the logged-in user, so the honest
 "0600 file" limitation is fixed without us touching DPAPI.
 
 That 2560-byte cap is the one real risk for us. Our `Session` JSON
-(`crates/nsh-auth/src/session.rs`: provider, access_token, refresh_token,
+(`src/session.rs`: provider, access_token, refresh_token,
 id_token, expires_at, scope) is provider-dependent: Google-shaped sessions
 are roughly 1.1–1.6 KB (an RS256 id_token alone is ~750–1,000 base64 chars),
 but Microsoft-shaped sessions (multi-KB JWT access token plus id_token) can
@@ -126,10 +126,10 @@ Threading: keyring is always synchronous, so the host's existing
 Where the `KeyringStore` implementation goes — three options, and the
 phase-2 note this task was asked to record:
 
-1. **Feature-gated module in `crates/nsh-auth`** (e.g. `src/store_keyring.rs`
+1. **Feature-gated module in `src`** (e.g. `src/store_keyring.rs`
    behind a `keyring` cargo feature, off by default so iOS/Android/web
    builds never pull dbus or windows-sys). Cleanest for consumers, but it
-   edits `crates/nsh-auth/Cargo.toml` and (honestly) the doc comment on the
+   edits `src/Cargo.toml` and (honestly) the doc comment on the
    trait itself — `store.rs:10-12` says secure stores "live in the embedding
    hosts", which phase 2 would amend to "or this crate's feature-gated
    desktop store". Those files belong to the rust-core area historically;
@@ -319,7 +319,7 @@ design stays ours (`browser.rs` argv launch, `loopback.rs`, the
 
 | Target | Verdict | Why |
 |---|---|---|
-| `keyring` 4.x family (`keyring-core` + `windows-native-keyring-store` + `zbus-secret-service-keyring-store` + `apple-native-keyring-store`) as a **`KeyringStore`** behind `SessionStore` | **adapted — adopt now** | Fixes the README's honest limitation on all three desktops; the trait already fits (`save/load/clear` ↔ `set_secret/get_secret/delete_credential`); per-field entries dodge the Windows 2560-byte blob; `JsonFileStore` stays as the Linux no-daemon fallback and the test store. Location: feature-gated module in `crates/nsh-auth` (coordinate with the rust-core area; the trait's doc comment changes) or a new `crates/nsh-auth-keyring` crate. The sibling `nsh-secure-storage` becomes the internals later — the trait makes that a one-file swap. |
+| `keyring` 4.x family (`keyring-core` + `windows-native-keyring-store` + `zbus-secret-service-keyring-store` + `apple-native-keyring-store`) as a **`KeyringStore`** behind `SessionStore` | **adapted — adopt now** | Fixes the README's honest limitation on all three desktops; the trait already fits (`save/load/clear` ↔ `set_secret/get_secret/delete_credential`); per-field entries dodge the Windows 2560-byte blob; `JsonFileStore` stays as the Linux no-daemon fallback and the test store. Location: feature-gated module in `src` (coordinate with the rust-core area; the trait's doc comment changes) or a new `crates/nsh-auth-keyring` crate. The sibling `nsh-secure-storage` becomes the internals later — the trait makes that a one-file swap. |
 | `keyring` 3.6.3 single-crate | **kept as fallback** | Acceptable (`apple-native` + `windows-native` + `sync-secret-service`), but it is the previous major line; prefer 4.x to stay on the maintained shape the sibling standardized on. |
 | `tauri-plugin-oauth` 2.1.0 | **kept-skip** (adopt two ideas only) | Our `loopback.rs` is strictly harder: exact path, GET only, exact-Host rebinding guard, byte cap, read timeout, single-use registration, server-side capture without served JS. Adopt its explicit `cancel()` shutdown and, later, an optional fixed-port config for exact-port providers. Do not import its permissive model (any path/method, weak `localhost` Host check, no timeout, "verify the URL yourself"). |
 | Direct DPAPI via the `windows` crate | **kept-skip** | keyring's Windows-native path gives DPAPI-backed protection through the Credential Manager with cross-platform API parity; direct DPAPI only pays off for >2560-byte secrets or machine scope, neither of which we have with per-field token entries. |
@@ -336,7 +336,7 @@ repo's dual-license surface.
 whole-session-in-one-entry design wrong — the field-per-entry shape is part
 of the adoption; macOS ACL prompts can appear for unsigned dev builds
 (accepted residual, document it); Linux Secret Service absence must fall
-back visibly, not silently; landing the store inside `crates/nsh-auth`
+back visibly, not silently; landing the store inside `src`
 needs the rust-core area's coordination (or the separate-crate option).
 
 **Sources:** [keyring on crates.io](https://crates.io/crates/keyring),
@@ -377,7 +377,7 @@ keyring 3.6.3 source at `~/.cargo/registry/src/index.crates.io-*/keyring-3.6.3/`
   ],
   "blockers": [
     "Windows CRED_MAX_CREDENTIAL_BLOB_SIZE (2560 B, verified in windows-sys 0.60.2 source) forbids the whole-session-in-one-entry design; KeyringStore must use field-per-entry or vault-only refresh/id_token",
-    "KeyringStore inside crates/nsh-auth edits the rust-core area's Cargo.toml and the trait doc comment in store.rs — coordinate, or land as crates/nsh-auth-keyring",
+    "KeyringStore inside src edits the rust-core area's Cargo.toml and the trait doc comment in store.rs — coordinate, or land as crates/nsh-auth-keyring",
     "macOS ACL prompts may appear for unsigned dev rebuilds (keyring exposes no ACL control) — accepted residual to document",
     "Linux Secret Service absence (headless/minimal sessions) needs a visible JsonFileStore fallback, never silent",
     "Sibling nsh-secure-storage (under construction) will supersede keyring internals behind the same trait when it ships"

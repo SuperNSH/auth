@@ -213,7 +213,7 @@ header because GitHub answers form-encoded without it.
 
 ## Tests
 
-Run from this directory (`packages/nsh-auth`); all four gates exit 0:
+Run from `examples/tsx-app`; all four gates exit 0:
 
 ```sh
 nsh check && nsh build && nsh test && bun test

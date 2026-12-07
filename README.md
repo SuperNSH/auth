@@ -1,192 +1,155 @@
 # nsh-auth
 
-Social and OAuth sign-in for [Native Shell](https://nsh.dev) apps. One call from your app starts a
-sign-in with Google, Facebook, Discord, GitHub, Apple, Microsoft, X or any generic OAuth 2.0 / OIDC
-provider, and returns a signal holding the session: `session`, `user` and `status`, with refresh,
-single-flight refresh, sign-out with token revocation, and secure token storage on every platform
-NSH targets — iOS, Android, macOS, Windows, Linux and the web.
+OAuth 2.0 and OpenID Connect sign-in for [Native Shell](https://nsh.dev) apps, in Rust and in TSX. One call starts a provider login and leaves the app with `session`, `user` and `status` signals:
 
-There are two versions with the same behavior, like its sibling libraries
-`nsh-query` and `nsh-form` (separate repositories; both require NSH 0.8.0):
+- Providers: Google, Facebook, Discord, GitHub, Apple, Microsoft, X, and any generic OIDC or OAuth 2.0 provider, plus a local mock.
+- PKCE (S256), a random `state`, and a `nonce` for providers that mint ID tokens, on every request that supports them.
+- Authorization-code exchange, ID-token signature and claim checks against the provider's JWKS, userinfo, refresh with single-flight sharing, and sign-out with token revocation.
+- The browser always carries the provider's login: `ASWebAuthenticationSession` on iOS and macOS, Custom Tabs on Android, the system browser on Windows and Linux, a new tab on the web. No embedded webview.
+- GitHub and Apple, whose token endpoints need a client secret, exchange only through a small broker you run. No secret is ever embedded in an app.
 
-| Version | Path | For |
-|---|---|---|
-| Rust crate | `crates/nsh-auth` | Rust and Rust-with-TSX apps |
-| TypeScript package | `packages/nsh-auth` | TSX apps, signed packages, anything with no Rust crate |
-
-The flows follow [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252) (OAuth for native apps): the
-system browser always carries the provider's login — ASWebAuthenticationSession on iOS and macOS,
-Custom Tabs on Android, the default browser on Windows and Linux — never an embedded web view, which
-Google blocks and which would expose credentials to the app. Every request carries PKCE (`S256`),
-a random `state`, and a `nonce` for providers that mint ID tokens. Providers that require a
-confidential client, GitHub today, go through a small token broker you run yourself
-(`tools/broker`); no client secret is ever embedded in an app, and a test greps the build output to
-prove it. `tools/mock-oauth` imitates every provider locally, so the complete loop — authorize,
-approve, redirect back, exchange, session — runs with no real account.
+The flows follow [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252). `docs/threats.md` maps each risk to the code that answers it.
 
 ## Install
 
+In a Rust app:
+
 ```sh
 cargo add nsh-auth
-cargo add nsh-auth-keyring   # session storage in the OS keyring, for desktop apps
+cargo add nsh-auth-keyring   # OS-keyring session storage on desktop
 ```
 
-## Architecture
-
-```
- your app (TSX, Rust, or Rust-with-TSX)
-   │  one call  →  session / user / status signals
-   │
-   ├─ core (same behavior, two languages)
-   │    packages/nsh-auth   TypeScript
-   │    crates/nsh-auth     Rust
-   │    provider definitions · PKCE + state + nonce · authorize-URL building
-   │    callback parsing + validation · token exchange + refresh · ID-token claims
-   │    session store trait · single-flight refresh · sign-out with revocation
-   │
-   ├─ surfaces (one launcher mechanism each)
-   │    iOS / Android  ASWebAuthenticationSession / Custom Tabs   native/ios, native/android
-   │                   reached from the embedding host via host.call("auth.authorize", ..)
-   │                   in examples/host-ios and examples/host-android
-   │    desktop        examples/host-desktop  system browser + a 127.0.0.1 loopback
-   │                   listener on an OS-assigned port (Rust host over the crate)
-   │    web            the demo under nsh run --target web; a loop completes only with
-   │                   a page-bridge host, so the hostless web demo ends at paste-back
-   │
-   ├─ tools/mock-oauth   local fake of every provider's authorize, token, userinfo,
-   │                     revoke and JWKS endpoints, with each provider's quirks
-   ├─ tools/broker       reference token broker for confidential clients (GitHub);
-   │                     you deploy it, the secret lives only in its environment
-   └─ examples/demo      per-provider buttons (brand rules) + a mock provider,
-                         session screen; forms via nsh-form, profile via nsh-query
-```
-
-On the Android emulator the mock's host is `10.0.2.2`, not `127.0.0.1`.
-
-## Quickstart: mock sign-in
-
-Everything below is sandbox-only: fake client ids (`nsh-auth-sandbox…`), a local mock, no real
-account, no credential typed anywhere.
-
-Prerequisites: `nsh` 0.8.0 (the upstream installer; Homebrew still ships 0.4.0); Node or bun for the mock; a Rust toolchain for the desktop
-host. Two loopback ports are involved: the mock's default **8755** — the demo's default expects it
-free — and the web dev server (the demo README uses **8790**). If one is busy: the mock takes
-`--port 0` / `--port <p>` plus an override (`--mock-url` on host-desktop; the demo's host params /
-`auth.config` — see `examples/demo/README.md`), and `nsh run` takes `--port`.
+In a TSX app:
 
 ```sh
-# 1. Clone
-git clone <repository-url> nsh-auth
-cd nsh-auth
-
-# 2. Start the mock (terminal 1; it has zero dependencies)
-node tools/mock-oauth/main.mjs
-# prints MOCK_URL=http://127.0.0.1:8755 — keep it running. Equivalent from
-# tools/mock-oauth/: `bun run start` (a `dev` alias may also exist — the mock's
-# README is the source of truth).
+nsh add nsh-auth
 ```
 
-**Path A — the full automatic loop (recommended).** The desktop embedding host; no Xcode or
-Android SDK needed.
+Needs NSH 0.8.1 or later. The TSX imports are `nsh-auth` and, for the protocol helpers used by the test suite, `nsh-auth/testing`.
 
-```sh
-# 3a. Run the desktop host (terminal 2)
-cd examples/host-desktop
-cargo run -p host-desktop -- --provider mock
-# if the mock is not on 8755: --mock-url http://127.0.0.1:<port>
+## Try the demo
+
+`examples/demo` is a per-provider sign-in screen with a session view, contact-email form and ID-token claims. Open it on the web at https://supernsh.github.io/auth/, or download a build of the latest `master`:
+
+| Platform | Download |
+|---|---|
+| macOS (Apple silicon) | [nsh-auth-demo-macos-arm64.zip](https://github.com/SuperNSH/auth/releases/latest/download/nsh-auth-demo-macos-arm64.zip) |
+| macOS (Intel) | [nsh-auth-demo-macos-x86_64.zip](https://github.com/SuperNSH/auth/releases/latest/download/nsh-auth-demo-macos-x86_64.zip) |
+| Linux x86_64 | [nsh-auth-demo-linux-x86_64.tar.gz](https://github.com/SuperNSH/auth/releases/latest/download/nsh-auth-demo-linux-x86_64.tar.gz) |
+| Linux arm64 | [nsh-auth-demo-linux-arm64.tar.gz](https://github.com/SuperNSH/auth/releases/latest/download/nsh-auth-demo-linux-arm64.tar.gz) |
+| Windows x86_64 | [nsh-auth-demo-windows-x86_64.zip](https://github.com/SuperNSH/auth/releases/latest/download/nsh-auth-demo-windows-x86_64.zip) |
+| Windows arm64 | [nsh-auth-demo-windows-arm64.zip](https://github.com/SuperNSH/auth/releases/latest/download/nsh-auth-demo-windows-arm64.zip) |
+| iOS simulator | [nsh-auth-demo-ios-simulator.zip](https://github.com/SuperNSH/auth/releases/latest/download/nsh-auth-demo-ios-simulator.zip) |
+| Android (arm64) | [nsh-auth-demo-android.apk](https://github.com/SuperNSH/auth/releases/latest/download/nsh-auth-demo-android.apk) |
+| Web (static site) | [nsh-auth-demo-web.tar.gz](https://github.com/SuperNSH/auth/releases/latest/download/nsh-auth-demo-web.tar.gz) |
+
+The demo is sandbox-only: client ids are fake and the `mock` and `oidc` providers talk to `tools/mock-oauth`. The other seven point at their real endpoints with fake ids, so a press proves the flow starts and stops there.
+
+## Rust
+
+```rust
+use std::sync::Arc;
+
+use nsh_auth::{Auth, AuthConfig, MemoryStore, ProviderId, ReqwestHttp, SystemClock};
+
+let auth = Auth::new(
+    AuthConfig::for_provider(ProviderId::Google)
+        .client_id("your-client-id.apps.googleusercontent.com")
+        .redirect_uri("com.example.app://callback"),
+    Arc::new(MemoryStore::new()), // JsonFileStore or nsh-auth-keyring on desktop
+    Arc::new(SystemClock),
+    Arc::new(ReqwestHttp::new()?),
+);
+
+let request = auth.authorize_request(ProviderId::Google)?;
+// Open request.url in the system browser; the host catches the redirect.
+let session = auth.complete(ProviderId::Google, &callback_url).await?;
 ```
 
-A window opens, the system browser opens the mock's authorize page, the scripted user approves,
-the host's loopback listener catches the redirect, and the window shows the signed-in session.
-**Sign out** revokes the mock's tokens. The iOS and Android hosts (`examples/host-ios`,
-`examples/host-android`) run the same automatic loop through `ASWebAuthenticationSession` /
-Custom Tabs — they need Xcode and the Android SDK respectively; see their READMEs. On iOS and
-Android, restarting the app restores the session from secure storage.
+`Auth::new` takes a `SessionStore`, a `Clock` and an `Http` implementation, so a host can supply the platform's transport and secure storage. `nsh-auth-keyring` implements `SessionStore` over the macOS Keychain, Windows Credential Manager and Secret Service, with a `0600` JSON fallback when no desktop keyring answers.
 
-**Path B — the hostless demo, and what it cannot do.** A bare TSX app on NSH 0.8.0 can receive the
-redirect as a link of a scheme it claims: the demo's `nsh.json` lists `"schemes":
-["nsh.auth.sandbox"]`, and the core listens with `UrlScheme.on("open")` while a hostless sign-in
-waits. Headless tests prove that path (`app.openWithUrl(..)`); no device run of it exists yet, so
-where a platform does not hand the app the link, the paste-back box below still finishes the loop.
+## TSX
 
-```sh
-# 3b. Run the demo standalone (its node_modules setup steps come first —
-#     see examples/demo/README.md)
-cd examples/demo
-nsh run --target macos
+Add a path dependency in the app's `nsh.json`, or `nsh add nsh-auth` from the registry:
+
+```json
+{
+  "dependencies": {
+    "nsh-auth": { "path": "path/to/auth" }
+  }
+}
 ```
 
-Press **Sign in with Mock**: the browser opens the mock's authorize page and the scripted user
-approves. If the system hands the app the `nsh.auth.sandbox://` link, the session appears by
-itself; otherwise the flow stops here. Copy the
-`nsh.auth.sandbox://callback?...` URL from the browser's address bar into the demo's "Finish a
-sign-in by hand" box and press **Finish sign-in**: the loop completes and the session screen
-appears. On the web target (`nsh run --target web --port 8790`, per the demo README) the button opens the
-authorize page in a new tab (a blocked popup reports `no_launcher`). The browser cannot hand a
-`nsh.auth.sandbox://` link to a page, so the loop completes by pasting the callback URL back, or
-through a page-bridge host, which the demo does not ship.
+```tsx
+import { createAuth } from "nsh-auth";
 
-To watch the same flow fail safely, the mock can deny approval, send a wrong `state`, a wrong
-`nonce`, an expired code, or a revoked refresh token. The suites: `bun test` in
-`tools/mock-oauth`, `cargo test` in `crates/nsh-auth` (and in `examples/host-desktop`), `nsh
-test` in `packages/nsh-auth` and `examples/demo`.
+const auth = createAuth({
+  clientId: "your-client-id.apps.googleusercontent.com",
+  redirectUri: "com.example.app://callback",
+});
 
-## Bring your own provider
+auth.session(); // Signal<Session | null>
+auth.status();  // Signal<"idle" | "authorizing" | "exchanging" | "authenticated" | "refreshing" | "error">
 
-Registering real client ids for each provider — which console, which client type, the exact
-redirect URIs to enter per surface, and where the id goes in this repo's config — is documented per
-provider in [docs/setup.md](docs/setup.md). It requires no change to library code: the client id
-and redirect URIs are data your app passes when it builds its provider list.
+<Text role="button" onPress={() => auth.signIn("google")}>Sign in with Google</Text>
+```
 
-During this repository's own sandbox build, do not register real ids at all; the demo runs against
-the mock and obviously-fake ids. Registering real ids is for your own app, after the sandbox.
+A host that embeds the app answers `auth.authorize`, so the whole loop finishes by itself; without one, the app opens the authorize URL and finishes through `auth.handleRedirect(url)`. `docs/tsx-api.md` covers launchers, the native SDK legs, parked flows, errors and the broker contract.
 
-## The Firebase seam
+## Platform support
 
-`nsh-firebase` is a separate project. It signs in to Firebase with an ID token minted by this
-library. This repo exposes the provider's `idToken` (and access token) cleanly on the session and
-has no dependency on `nsh-firebase`, in either direction — you wire them together in your app by
-handing the session's ID token to the Firebase credential API. Nothing to configure here.
+| Surface | Launcher | Session storage |
+|---|---|---|
+| iOS | `ASWebAuthenticationSession` in `examples/host-ios` | Keychain through the host |
+| Android | Custom Tabs in `examples/host-android` | Keystore-backed store through the host |
+| macOS | `ASWebAuthenticationSession` or the desktop loopback listener | Keychain or `nsh-auth-keyring` |
+| Windows / Linux | System browser plus a `127.0.0.1` loopback listener (`examples/host-desktop`) | Credential Manager / Secret Service through `nsh-auth-keyring`, or a `0600` file |
+| Web | A new tab; the redirect needs a page bridge or the paste-back box | In-memory; `Storage` is plain and never holds tokens |
 
-## Honest limits
+The Rust crate builds the authorize URL and runs the exchange; it does not open a browser itself. The TSX package does, through `openUrl` or the embedding host.
 
-- A TSX app packaged with no embedding host starts a flow with `openUrl` and, on NSH 0.8.0, can
-  receive the redirect through `UrlScheme` when `nsh.json` claims the redirect scheme; that path
-  is covered by headless tests only, not by a device run. Where it does not apply (the web, where
-  the demo's mock button reports `no_launcher`, or an app that does not claim the scheme) a loop
-  completes through `handleRedirect` fed by a page bridge or the paste-back box. The device-proven
-  automatic loops are the embedding hosts: `examples/host-ios`, `examples/host-android`,
-  `examples/host-desktop`.
-- Desktop token storage is a `0600` file under the user's profile. It is not Keychain-grade:
-  anyone with the user's file access can read it. The mobile paths use the Keychain and Android
-  Keystore. See [docs/threats.md](docs/threats.md) for the full picture, including what the
-  mitigations do not claim.
+## Layout
 
-## Third-party code
+- `src/`: the Rust crate — provider definitions, PKCE, callback parsing, token exchange and refresh, JWKS checks, session store and the `Auth` signals.
+- `tsx/`: the TypeScript package; `index.ts` is the public entry point and `testing.ts` re-exports the protocol helpers the test suite drives.
+- `tests/`: Rust integration tests.
+- `crates/nsh-auth-keyring/`: OS-keyring `SessionStore` for desktop.
+- `examples/demo/`: the NSH demo app packaged for all nine targets.
+- `examples/tsx-app/`: the TSX test harness and `nsh test` suite.
+- `examples/rust-app/`: the Rust example and headless test.
+- `examples/host-ios`, `examples/host-android`, `examples/host-desktop`: embedding hosts that prove the automatic loop on each platform.
+- `native/`: the Swift and Kotlin host modules.
+- `tools/mock-oauth`, `tools/broker`: the local provider mock and the reference token broker.
 
-Parts of the native layers build on proven library work: browser-selection and
-custom-tab code translated from AppAuth-Android into this repository's Kotlin,
-small behaviors adapted from AppAuth-iOS, flutter_secure_storage and
-expo-secure-store into our own Swift/Kotlin, and the keyring crate family plus
-androidx.browser consumed as dependencies. What was taken from each, with
-copyright lines and license texts — including the optional native adapters'
-SDK dependencies (GoogleSignIn-iOS, Facebook's iOS and Android SDKs, Google's
-Android Credential Manager artifacts), whose out-of-family licenses carry
-recorded acceptance decisions — is recorded in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Provider logos and sign-in
-button artwork are deliberately not stored here; the demo renders
-brand-compliant buttons with assets the app owner supplies (see
-[docs/providers.md](docs/providers.md)).
+## What CI does
 
-## Where to look
+- **Format**: `cargo fmt --all -- --check` at the root and in `examples/rust-app`.
+- **Rust** on Linux, macOS and Windows: Clippy with `-D warnings` over both crates, the Rust tests, and the Rust example.
+- **Package**: `scripts/publish-crates.sh verify` and `scripts/check-nsh-add.sh`, which installs the packaged `.crate` into a fresh TSX app and checks its exports.
+- **Cross-check** for iOS, the iOS simulator, Android and wasm: Clippy for each target.
+- **TypeScript**: `nsh check`, `nsh build` with no warnings, `nsh test` and `bun test` in `examples/tsx-app`, plus the mock, broker and tools suites and the no-secrets scan.
+- **Demo gates** and the **whole-tree smoke gate**: the demo's own `nsh test` suite and the iOS/Android embedding hosts.
+- **Demo**, on `master` only (or manual dispatch with `demo: true`): the demo is packaged for macOS, Linux and Windows (x86_64 and arm64), the iOS simulator, Android and web, and the `latest` release is replaced with those nine builds.
+- **Pages**, on `master` only: the demo's web build is deployed to GitHub Pages.
 
-| Path | Contents |
+## Development
+
+Nothing builds on a developer's machine. Compile, test and package in CI, and read the results with `gh run`. `cargo fmt` is the only local command the repo expects.
+
+## Docs
+
+| File | Contents |
 |---|---|
 | [docs/setup.md](docs/setup.md) | Per-provider registration, redirect URIs, broker deployment |
+| [docs/providers.md](docs/providers.md) | Provider endpoints, scopes, redirect rules, quirks |
 | [docs/threats.md](docs/threats.md) | Threat table: risk, surface, mitigation, code anchor |
-| [docs/upstream-issues.md](docs/upstream-issues.md) | Bugs found in `nsh-query` / `nsh-form` |
-| [docs/providers.md](docs/providers.md) | Per-provider endpoints, scopes, redirect rules, quirks |
-| [docs/research.md](docs/research.md) | Flow research with citations, NSH 0.4.0 experiments |
 | [docs/security-review.md](docs/security-review.md) | Security audit report |
+| [docs/tsx-api.md](docs/tsx-api.md) | The complete TSX API, launchers, native legs and broker contract |
+| [docs/research.md](docs/research.md) | Flow research with citations and device experiments |
 | [docs/STATUS.md](docs/STATUS.md) | Build progress and what was verified how |
 | [docs/evidence/](docs/evidence/) | Screenshots and logs from the device proofs |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Adapted upstream code, licenses and recorded decisions |
+
+## License
+
+MIT, as in [LICENSE](LICENSE).

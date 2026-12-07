@@ -11,7 +11,7 @@ docs walkthrough audit is listed below with its actual status.
 
 ## Per-area outcomes
 
-### Rust core — `crates/nsh-auth`
+### Rust core — `src`
 
 - **Scope**: redirect/callback validation, state and nonce checks, session store trait, PKCE and
   single-flight refresh, sign-out with revocation, file persistence.
@@ -31,7 +31,7 @@ docs walkthrough audit is listed below with its actual status.
   - A legacy token file written wide-permission self-heals to `0600` on the first save after this
     fix; nothing rewrites already-shipped files.
 
-### TypeScript core — `packages/nsh-auth`
+### TypeScript core — `tsx`
 
 - **Scope**: same protocol surface as the Rust core plus `handleRedirect`, the host launcher, the
   broker path, JWKS verification, session signals and restore.

@@ -17,7 +17,7 @@ Ours (read-only):
 - `native/ios/Sources/AuthKeychain.swift`, `native/ios/Sources/AuthHostModule.swift`
 - `native/android/dev/nshauth/sandbox/auth/SecureStore.kt`, `.../AuthHostModule.kt`
 - `examples/host-desktop/src/loopback.rs`, `browser.rs`, `session_store.rs`
-- `crates/nsh-auth/src/{store,error,flight,token,callback,session,lib}.rs`
+- `src/{store,error,flight,token,callback,session,lib}.rs`
 - `examples/host-android/app/build.gradle.kts`, `app/src/main/AndroidManifest.xml`
 
 Library side (`~/fo/.refs` clones, HEADs at read time; upstream repos where no local
