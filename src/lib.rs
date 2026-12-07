@@ -22,6 +22,11 @@ pub use store::{JsonFileStore, MemoryStore, SessionStore};
 
 use flight::{RefreshFlight, RefreshFut};
 use nsh_core::prelude::*;
+
+// NSH requires a native module at the root of a crate-backed nshm; the TSX
+// package is pure TypeScript and registers nothing.
+#[native_module("nsh-auth/native")]
+fn native(_registry: &mut Registry) {}
 use provider::def;
 use std::collections::HashMap;
 use std::sync::Arc;
