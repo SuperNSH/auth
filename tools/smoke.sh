@@ -23,15 +23,15 @@ cd "$ROOT"
 banner "a/11 cargo fmt (repo root)"
 cargo fmt --all -- --check
 
-banner "b/11 cargo clippy -D warnings (repo root: crates/nsh-auth)"
-cargo clippy --all-targets -- -D warnings
+banner "b/11 cargo clippy -D warnings (nsh-auth and nsh-auth-keyring)"
+cargo clippy -p nsh-auth -p nsh-auth-keyring --all-targets -- -D warnings
 
-banner "c/11 cargo test (repo root)"
-cargo test
+banner "c/11 cargo test (nsh-auth and nsh-auth-keyring)"
+cargo test -p nsh-auth -p nsh-auth-keyring --no-fail-fast
 
-banner "d/11 TypeScript core gates (packages/nsh-auth)"
+banner "d/11 TypeScript gates (examples/tsx-app)"
 (
-    cd "$ROOT/packages/nsh-auth"
+    cd "$ROOT/examples/tsx-app"
     nsh check
     if ! nsh build >"$LOG" 2>&1; then
         cat "$LOG"

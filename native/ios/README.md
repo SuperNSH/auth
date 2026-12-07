@@ -11,7 +11,7 @@ API ground truth: the `NativeShell` 0.4.0 swiftinterface in
 `$(brew --prefix nsh)/libexec/embed/ios/NativeShell.xcframework` and
 `examples/embed-ios` in the 0.4.0 source. Nothing here is guessed.
 
-## Contract with packages/nsh-auth
+## Contract with `tsx/`
 
 The app must declare the names in its `nsh.json`: `"capabilities": { "host":
 ["auth.*"] }`. The host grants exactly that. Payload shapes:

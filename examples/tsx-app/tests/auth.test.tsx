@@ -1,6 +1,6 @@
-import { base64urlEncode } from "../src/base64";
-import type { Jwk } from "../src/jwks";
-import type { PendingAuthorize } from "../src/host";
+import { base64urlEncode } from "nsh-auth/testing";
+import type { Jwk } from "nsh-auth/testing";
+import type { PendingAuthorize } from "nsh-auth/testing";
 import { expect, open, test } from "nsh/test";
 import type { App, HostMessage, StubRequest, StubResponse } from "nsh/test";
 

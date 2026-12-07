@@ -9,7 +9,7 @@ const DEFAULT_ROOT = join(scriptDir, "..");
 
 const FAKE_MARKER = /sandbox|example|dummy|fake|placeholder|sample|nsh-auth|localhost|127\.0\.0\.1|\.invalid|not-?real|acme|test/i;
 
-const SCAN_DIRS = ["packages", "crates", "native", "fixtures", "examples"];
+const SCAN_DIRS = ["src", "tsx", "packages", "crates", "native", "fixtures", "examples"];
 const SKIP_DIRS = new Set(["node_modules", ".git", "target", ".zflow", ".zcode", ".agents", ".breakrun"]);
 const BINARY_EXT = new Set([
   ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".woff", ".woff2", ".ttf", ".otf",

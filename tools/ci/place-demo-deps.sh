@@ -8,12 +8,19 @@ NODE_MODULES="$ROOT/examples/demo/node_modules"
 mkdir -p "$NODE_MODULES"
 rm -rf "$NODE_MODULES/nsh-auth" "$NODE_MODULES/nsh-form" "$NODE_MODULES/nsh-query" "$NODE_MODULES/@tanstack"
 
-cp -R "$ROOT/packages/nsh-auth" "$NODE_MODULES/nsh-auth"
-
 for lib in form query; do
-    git clone --quiet "https://github.com/SuperNSH/$lib.git" "$WORK/nsh-$lib"
-    (cd "$WORK/nsh-$lib/packages/nsh-$lib" && bun install)
-    cp -R "$WORK/nsh-$lib/packages/nsh-$lib" "$NODE_MODULES/nsh-$lib"
+    repo="$WORK/nsh-$lib"
+    git clone --quiet "https://github.com/SuperNSH/$lib.git" "$repo"
+    # Sibling libraries migrate to the root layout at their own pace; support both.
+    if [ -d "$repo/packages/nsh-$lib" ]; then
+        (cd "$repo/packages/nsh-$lib" && bun install)
+        cp -R "$repo/packages/nsh-$lib" "$NODE_MODULES/nsh-$lib"
+    else
+        (cd "$repo" && bun install)
+        mkdir -p "$NODE_MODULES/nsh-$lib"
+        (cd "$repo" && tar -cf - --exclude=.git --exclude=target --exclude=examples --exclude=.nsh .) \
+            | (cd "$NODE_MODULES/nsh-$lib" && tar -xf -)
+    fi
 done
 
 ls "$NODE_MODULES"

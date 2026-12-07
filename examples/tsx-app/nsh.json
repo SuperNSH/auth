@@ -1,8 +1,9 @@
 {
-  "name": "nsh-auth tests",
-  "id": "dev.nshauth.nshauth",
+  "name": "nsh-auth tsx",
+  "id": "dev.supernsh.auth.tsx",
   "version": "0.1.0",
   "build": 1,
+  "entry": "App.tsx",
   "schemes": ["nsh.auth.sandbox"],
   "capabilities": {
     "statusBar": true,
@@ -28,5 +29,8 @@
     },
     "openUrl": { "schemes": ["https", "http"] },
     "host": ["auth.authorize", "auth.nativeSignIn", "auth.pendingAuthorize", "auth.store.save", "auth.store.load", "auth.store.clear"]
+  },
+  "dependencies": {
+    "nsh-auth": { "path": "../.." }
   }
 }

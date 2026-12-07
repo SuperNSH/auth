@@ -115,7 +115,7 @@ that hit the issue named at the end.
 - Hit while: desktop+web verification closed the loop against the mock on web.
 - Workaround here: paste-back bridging is the only loop — a script on the `redirect_uri` page
   reads `location.search` and hands the callback URL to the app, which calls
-  `auth.handleRedirect(url)`; documented honestly in `packages/nsh-auth/README.md`.
+  `auth.handleRedirect(url)`; documented honestly in `docs/tsx-api.md`.
 - Suggested upstream fix: expose an inbound-URL bridge (e.g. a `postMessage`/poll channel or a
   `location`-reading API) on the web target. Reported by desktop+web verification.
 - Still true on 0.6.0, with a narrower gap: the app can read its own page address

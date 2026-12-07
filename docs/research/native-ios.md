@@ -33,9 +33,9 @@ are inside them):
   `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, `load` returns `nil` for
   *every* failure, `clear(nil)` wipes the service.
 - The TS core owns the state machine: it stores the whole session as one JSON
-  blob through `auth.store.*` (`packages/nsh-auth/src/host.ts:37`), builds
+  blob through `auth.store.*` (`tsx/host.ts:37`), builds
   authorize URLs, validates callbacks, and runs single-flight refresh
-  (`crates/nsh-auth/src/flight.rs`, `crates/nsh-auth/src/lib.rs:313-416`).
+  (`src/flight.rs`, `src/lib.rs:313-416`).
 - The host app compiles `../../native/ios/Sources/*.swift` straight into the
   target via a hand-written pbxproj
   (`examples/host-ios/NshAuthHostIOS.xcodeproj/project.pbxproj`, group path at
@@ -127,7 +127,7 @@ so cancel-and-replace is the correct host behavior. Keep ours.
   JSON into those domains. Our host maps exactly one case —
   `ASWebAuthenticationSessionError.canceledLogin` → `"cancelled"`
   (`AuthHostModule.swift:115-117`) — and the core maps provider error strings
-  itself (`crates/nsh-auth/src/token.rs:190-192`). Nothing to adopt in Swift;
+  itself (`src/token.rs:190-192`). Nothing to adopt in Swift;
   the taxonomy is already mirrored where state lives.
 - **Callback-match strictness.** The completion-handler comment at
   `OIDExternalUserAgentIOS.m:163-170`: the session matches callbacks loosely
@@ -185,27 +185,27 @@ the core.
 
 - Single-flight refresh where the flight carries the refresh token it started
   for — "a caller may only join a flight of its own token, so a stale flight
-  can never answer for a newer session" (`crates/nsh-auth/src/flight.rs:19-21`).
+  can never answer for a newer session" (`src/flight.rs:19-21`).
   AppAuth's pending queue has no such guard; a queued action binds to whichever
   state exists when the refresh lands.
 - `invalid_grant` mapped by grant kind — revoked refresh token vs expired code
-  (`crates/nsh-auth/src/token.rs:190-192`), feeding session-signaling states
-  (`crates/nsh-auth/src/session.rs:127-130`).
+  (`src/token.rs:190-192`), feeding session-signaling states
+  (`src/session.rs:127-130`).
 - Storage is core-canonical JSON through `auth.store.*`, the exact blob the
-  core restores on restart (`packages/nsh-auth/src/host.ts:19-47`).
+  core restores on restart (`tsx/host.ts:19-47`).
 
 **Where OIDAuthState is genuinely ahead of our core (two real gaps found):**
 
 1. **Rotation keep-if-absent.** Our refresh replaces `refresh_token` with
-   whatever the response carries — `crates/nsh-auth/src/lib.rs:403`
+   whatever the response carries — `src/lib.rs:403`
    (`refresh_token: tokens.refresh_token`), so a provider that rotates only
    sometimes leaves us with `None` and a session that can never refresh again.
    Adapt in core (Rust `lib.rs:399-410` and the TS mirror in
-   `packages/nsh-auth/src/tokens.ts:124-129` + its caller): keep the previous
+   `tsx/tokens.ts:124-129` + its caller): keep the previous
    refresh token when the response omits one, with a mock test where the
    refresh endpoint returns no `refresh_token`.
 2. **Expiry tolerance.** Our `expired()` is exact: `now_ms >= expires_at`
-   (`crates/nsh-auth/src/session.rs:38-39`). AppAuth treats tokens as stale 60s
+   (`src/session.rs:38-39`). AppAuth treats tokens as stale 60s
    early (`OIDAuthState.m:60`) so a refresh isn't sent with a token that
    expires mid-flight. Adapt in core: a constant (60s) subtracted in the
    "needs refresh" decision, both languages, mock-clock tested.
@@ -356,12 +356,12 @@ the common core of what expo's does; the deltas that matter are items 1 and 2.
 | Component | Decision | Reason |
 |---|---|---|
 | `AuthHostModule.swift` launcher (`auth.authorize`) | **kept** | Correct against RFC 8252 and the OS API; core owns flow state; contract must not change |
-| Host channel contract `auth.*` | **kept** | Fixed by `native/ios/README.md` + `packages/nsh-auth/src/host.ts`; nothing learned justifies a break |
+| Host channel contract `auth.*` | **kept** | Fixed by `native/ios/README.md` + `tsx/host.ts`; nothing learned justifies a break |
 | Guided-access pre-check (AppAuth, `OIDExternalUserAgentIOS.m:150-152`) | **adapted** | One guard line; prevents an undiagnosable `start()` failure under guided access |
 | Session-retention invariant (AppAuth FB12132525, `OIDExternalUserAgentIOS.m:46-69`) | **adapted** | Document the invariant in `AuthHostModule.swift`; never nil the session inside the completion handler |
 | iOS 17.4 HTTPS callback (`HTTPSCallbackForRequest`; expo `WebAuthSession.swift:38-50`) | **kept-skip** | Real future need, but requires an `auth.authorize` contract extension; recorded as backlog, not implemented |
 | OIDAuthState engine (storage, auto-refresh, delegation) | **skipped** | Second refresh engine + second session truth; conflicts with core-owned state machine; AppAuth itself ships no storage and its sample uses plain UserDefaults |
-| OIDAuthState semantics: keep old refresh token when response omits one (`OIDAuthState.m:400-402`) | **adapted** | Real bug-shaped gap in our core (`crates/nsh-auth/src/lib.rs:403`, TS mirror); fix in Rust + TS with mock tests |
+| OIDAuthState semantics: keep old refresh token when response omits one (`OIDAuthState.m:400-402`) | **adapted** | Real bug-shaped gap in our core (`src/lib.rs:403`, TS mirror); fix in Rust + TS with mock tests |
 | OIDAuthState semantics: 60s expiry tolerance (`OIDAuthState.m:60`) | **adapted** | Our `expired()` is exact (`session.rs:38-39`); avoid refreshing with a token that dies mid-request |
 | OIDAuthState semantics: hard-vs-transient error policy (`OIDAuthStateErrorDelegate.h:30-58`) | **adapted** | Policy spec + test pair in core; error kinds already exist (`token.rs:190-192`) |
 | OIDError taxonomy (`OIDError.h:96-162`) | **kept-skip** | Core already maps RFC 6749 error strings; host already maps `canceledLogin` |

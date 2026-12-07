@@ -13,7 +13,7 @@ correctly and stops there.
 
 ## Prerequisites
 
-- The `nsh` CLI, 0.8.0.
+- The `nsh` CLI, 0.8.1.
 - This repository cloned locally (the demo lives in `examples/demo`).
 - The two sibling libraries the demo imports, cloned alongside it — `nsh-form`
   and `nsh-query` (the paths below assume `~/fo/nsh-form` and `~/fo/nsh-query`),
@@ -31,17 +31,14 @@ correctly and stops there.
 ```sh
 cd examples/demo
 mkdir -p node_modules
-ln -s ../../../packages/nsh-auth node_modules/nsh-auth
 ln -s ~/fo/nsh-form/packages/nsh-form node_modules/nsh-form
 ln -s ~/fo/nsh-query/packages/nsh-query node_modules/nsh-query
 ```
 
-The `nsh-auth` link is relative and resolves inside any clone (three levels
-up from `node_modules/` to this repository's root). The sibling-library links
-assume the checkout location from Prerequisites. A link written as
-`../../packages/nsh-auth` resolves from `node_modules/` and lands on
-`examples/packages/`, which does not exist. `tsconfig.json` needs no `paths`
-entries; the `.nsh` types break if you add them.
+The demo declares `nsh-auth` as a path dependency on the repository root in
+its `nsh.json`, so `nsh` reads `tsx/` directly. The sibling-library links
+assume the checkout location from Prerequisites. `tsconfig.json` needs no
+`paths` entries; the `.nsh` types break if you add them.
 
 ## Gates
 

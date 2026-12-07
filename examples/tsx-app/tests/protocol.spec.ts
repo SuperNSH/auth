@@ -1,14 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { buildAuthorizeUrl } from "../src/authorize";
-import { base64urlDecode, base64urlEncode } from "../src/base64";
-import { parseCallback } from "../src/callback";
-import { AuthError } from "../src/errors";
-import { decodeJwt, verifyIdToken } from "../src/jwks";
-import { codeChallengeS256, createCodeVerifier, createNonce, createState, sha256Hex } from "../src/pkce";
-import { providerConfig } from "../src/providers";
-import { sessionExpired, type Session } from "../src/types";
-import { exchangeCode, refreshTokens, revokeToken } from "../src/tokens";
-import { mapUserInfo } from "../src/userinfo";
+import { buildAuthorizeUrl } from "../../../tsx/authorize";
+import { base64urlDecode, base64urlEncode } from "../../../tsx/base64";
+import { parseCallback } from "../../../tsx/callback";
+import { AuthError } from "../../../tsx/errors";
+import { decodeJwt, verifyIdToken } from "../../../tsx/jwks";
+import { codeChallengeS256, createCodeVerifier, createNonce, createState, sha256Hex } from "../../../tsx/pkce";
+import { providerConfig } from "../../../tsx/providers";
+import { sessionExpired, type Session } from "../../../tsx/types";
+import { exchangeCode, refreshTokens, revokeToken } from "../../../tsx/tokens";
+import { mapUserInfo } from "../../../tsx/userinfo";
 
 interface Hit {
   method: string;

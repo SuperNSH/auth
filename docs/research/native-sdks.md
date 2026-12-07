@@ -19,8 +19,8 @@ Local files this research maps onto (read, not modified):
 (294 lines, hand-written, fixed IDs, no SPM sections today),
 `examples/host-android/build-gate.sh`, `examples/host-android/app/build.gradle.kts`,
 `examples/host-android/app/src/main/AndroidManifest.xml`,
-`crates/nsh-auth/src/token.rs` (`exchange_code` :38, `jwks` :108, `revoke` :120),
-`crates/nsh-auth/src/jwt.rs` (`IdTokenChecks`, `claims` :28),
+`src/token.rs` (`exchange_code` :38, `jwks` :108, `revoke` :120),
+`src/jwt.rs` (`IdTokenChecks`, `claims` :28),
 `docs/providers.md` (Google JWKS :24, Facebook JWKS :104, Apple JWKS :318),
 `docs/research/native-licensing.md` (notices rules), `docs/research/native-ios.md`
 (cut lines: host contract must not change; nothing vendored).
@@ -558,7 +558,7 @@ defines. The failure case proves the request reached the provider; stop there.
 
 ## 8. Token shapes reaching the core, and the adapter mapping
 
-| Provider / platform | What the adapter hands the core | Core machinery that consumes it (`crates/nsh-auth/src/`, mirrored in `packages/nsh-auth/src/`) |
+| Provider / platform | What the adapter hands the core | Core machinery that consumes it (`src/`, mirrored in `tsx/`) |
 |---|---|---|
 | Google iOS | `GIDSignInResult.serverAuthCode` (when `GIDServerClientID`/`serverClientID` configured) **and/or** `GIDGoogleUser.idToken` (JWT; `aud` = web client id when serverClientID is set, else iOS client id) | Auth-code leg: confidential web client → exchange needs the web client's secret → **token broker seam**, then `token.rs:38 exchange_code` server-side. Id-token leg (sandbox default): `jwt.rs:28 claims` + `IdTokenChecks` (iss `accounts.google.com`, aud, exp, nonce verbatim) against Google JWKS (`token.rs:108 jwks`, `docs/providers.md:24`). No refresh_token from the SDK legs — session lives on the id token; revoke/sign-out via `token.rs:120`. |
 | Google Android | `GoogleIdTokenCredential.getIdToken()` (JWT, `aud` = web client id). **No serverAuthCode exists in Credential Manager** (verified from the 1.2.1 API surface). | Same id-token leg as above; nonce compared **verbatim** (guide's rule). The legacy `requestServerAuthCode` path (play-services-auth 22.0.0) is the only auth-code source and is deprecated — broker-only if ever wired. |
