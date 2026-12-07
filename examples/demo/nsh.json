@@ -1,8 +1,9 @@
 {
-  "name": "nsh-auth Demo",
-  "id": "dev.nshauth.demo",
+  "name": "nsh-auth demo",
+  "id": "dev.supernsh.auth.demo",
   "version": "0.1.0",
   "build": 1,
+  "entry": "App.tsx",
   "schemes": ["nsh.auth.sandbox"],
   "theme": "theme.json",
   "capabilities": {
@@ -14,5 +15,8 @@
       "schemes": ["http", "https"]
     },
     "host": ["auth.*"]
+  },
+  "dependencies": {
+    "nsh-auth": { "path": "../.." }
   }
 }

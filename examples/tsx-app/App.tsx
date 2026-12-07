@@ -1,6 +1,6 @@
 import { host, mount, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { createAuth, type ProviderId } from "./src";
+import { createAuth, type ProviderId } from "nsh-auth";
 
 const PROVIDERS: ProviderId[] = ["google", "facebook", "discord", "github", "apple", "microsoft", "x", "oidc", "mock"];
 

@@ -19,7 +19,7 @@ read the crate's signals directly. Sign-out calls `sign_out()`.
 
 ## Prerequisites
 
-- The repo's `crates/nsh-auth` and `crates/nsh-auth-keyring` (path
+- The repo's root `nsh-auth` crate and `crates/nsh-auth-keyring` (path
   dependencies, part of this repository).
 - The sibling library the default transport runs on, cloned alongside it —
   `nsh-http` (the paths assume `~/nsh/http`; adjust if your checkout
@@ -37,7 +37,7 @@ seam onto the sibling `nsh-http` client, whose transport is
 runs under the app's capability checks and answers NSH's stubs and test
 clocks (measured comparison: `~/nsh/http/docs/decision.md`).
 
-`--transport reqwest` switches to `crates/nsh-auth`'s `ReqwestHttp` (reqwest
+`--transport reqwest` switches to `nsh-auth`'s `ReqwestHttp` (reqwest
 + rustls). It is the bypass-the-platform transport: it opens its own
 sockets outside the engine's fetch path and needs its own tokio runtime.
 It is kept as an escape hatch, not as the default — measured and observed
@@ -48,7 +48,7 @@ watch for.
 ## Run it
 
 From `examples/host-desktop/` (the package builds against the repo's
-`crates/nsh-auth` through a path dependency):
+`nsh-auth` crate through a path dependency):
 
 ```sh
 # Full loop against the local mock (auto-approves):
