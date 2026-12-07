@@ -5,6 +5,11 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      demo:
+        description: "Also package the demo for every platform, without publishing it"
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -16,8 +21,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  NSH_VERSION: v0.8.0
-  LINUX_PACKAGES: dbus dbus-user-session gnome-keyring libgtk-4-dev libwebkitgtk-6.0-dev clang llvm
+  NSH_VERSION: v0.8.1
+  LINUX_PACKAGES: dbus dbus-user-session libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev clang llvm
 
 jobs:
   format:
@@ -30,6 +35,8 @@ jobs:
           toolchain: stable
           components: rustfmt
       - run: cargo fmt --all -- --check
+      - working-directory: examples/rust-app
+        run: cargo fmt --check
 
   rust:
     name: rust (${{ matrix.os }})
@@ -47,14 +54,23 @@ jobs:
           components: clippy
       - uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed
         with:
-          version: v2.0.0
+          version: v2.1.1
           cache-dir: ${{ runner.temp }}/kache
           manifest-key: rust-${{ matrix.os }}
           cache-key-prefix: kache-rust-${{ matrix.os }}
           save-cache: ${{ github.ref == 'refs/heads/master' }}
           pr-comment: false
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace --no-fail-fast
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
+      - run: cargo clippy -p nsh-auth -p nsh-auth-keyring --all-targets --all-features -- -D warnings
+      - name: Test
+        run: cargo test -p nsh-auth -p nsh-auth-keyring --all-features --no-fail-fast
+      - name: The Rust example, checked and tested
+        working-directory: examples/rust-app
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test
 
   package:
     runs-on: ubuntu-latest
@@ -64,7 +80,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: stable
+      - uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed
+        with:
+          version: v2.1.1
+          cache-dir: ${{ runner.temp }}/kache
+          manifest-key: package
+          cache-key-prefix: kache-package
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          pr-comment: false
+      - name: Install Linux packages
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
       - run: scripts/publish-crates.sh verify
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: scripts/check-nsh-add.sh
 
   cross-check:
     name: check (${{ matrix.target }})
@@ -87,7 +119,7 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed
         with:
-          version: v2.0.0
+          version: v2.1.1
           cache-dir: ${{ runner.temp }}/kache
           manifest-key: check-${{ matrix.target }}
           cache-key-prefix: kache-check-${{ matrix.target }}
@@ -107,6 +139,19 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+      - uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed
+        with:
+          version: v2.1.1
+          cache-dir: ${{ runner.temp }}/kache
+          manifest-key: typescript
+          cache-key-prefix: kache-typescript
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          pr-comment: false
+      - name: Install Linux packages
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
       - name: Install NSH
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh
@@ -115,8 +160,8 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.4
-      - name: Check, build and test the TypeScript core
-        working-directory: packages/nsh-auth
+      - name: Check, build and test the TSX example
+        working-directory: examples/tsx-app
         run: |
           nsh check
           nsh build 2>&1 | tee build.log
@@ -176,7 +221,7 @@ jobs:
           sudo ln -sfn "$JAVA_HOME" "/Applications/Android Studio.app/Contents/jbr/Contents/Home"
           mkdir -p "$HOME/Library/Android"
           ln -sfn "$ANDROID_HOME" "$HOME/Library/Android/sdk"
-      - name: Fetch the NSH 0.8.0 embedding frameworks
+      - name: Fetch the NSH 0.8.1 embedding frameworks
         run: bash tools/fetch-nsh-embed.sh all
       - name: Install NSH
         run: |
@@ -189,7 +234,7 @@ jobs:
           components: clippy, rustfmt
       - uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed
         with:
-          version: v2.0.0
+          version: v2.1.1
           cache-dir: ${{ runner.temp }}/kache
           manifest-key: smoke
           cache-key-prefix: kache-smoke
@@ -221,14 +266,14 @@ jobs:
           components: clippy, rustfmt
       - uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed
         with:
-          version: v2.0.0
+          version: v2.1.1
           cache-dir: ${{ runner.temp }}/kache
           manifest-key: host-desktop
           cache-key-prefix: kache-host-desktop
           save-cache: ${{ github.ref == 'refs/heads/master' }}
           pr-comment: false
       - name: Place the nsh-http sibling the desktop transport wraps
-        run: git clone --quiet https://github.com/SuperNSH/http.git "$GITHUB_WORKSPACE/../nsh-http"
+        run: git clone --quiet https://github.com/SuperNSH/http.git "$GITHUB_WORKSPACE/../http"
       - name: Format, lint, build and test the desktop host
         working-directory: examples/host-desktop
         run: |
@@ -239,10 +284,10 @@ jobs:
 
   demo:
     name: demo (${{ matrix.name }})
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    needs: [format, rust, cross-check, typescript, demo-check, smoke]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || inputs.demo
+    needs: [format, rust, typescript]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -264,7 +309,7 @@ jobs:
           targets: ${{ matrix.target == 'android' && 'aarch64-linux-android' || matrix.target == 'web' && 'wasm32-unknown-unknown' || matrix.target == 'ios-simulator' && 'aarch64-apple-ios-sim' || '' }}
       - uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed
         with:
-          version: v2.0.0
+          version: v2.1.1
           cache-dir: ${{ runner.temp }}/kache
           manifest-key: demo-${{ matrix.name }}
           cache-key-prefix: kache-demo-${{ matrix.name }}
@@ -296,11 +341,11 @@ jobs:
       - name: Place the sibling libraries the demo imports
         shell: bash
         run: ./tools/ci/place-demo-deps.sh
-      - name: Build NSH's crates from the v0.8.0 source for the iOS package
+      - name: Build NSH's crates from the v0.8.1 source for the iOS package
         if: matrix.target == 'ios-simulator'
         shell: bash
         run: |
-          git clone --quiet --depth 1 --branch v0.8.0 https://github.com/longbridge/nsh "$RUNNER_TEMP/nsh-src"
+          git clone --quiet --depth 1 --branch v0.8.1 https://github.com/longbridge/nsh "$RUNNER_TEMP/nsh-src"
           mkdir -p examples/demo/.cargo
           {
             echo "[patch.crates-io]"
@@ -337,7 +382,7 @@ jobs:
 
   publish:
     name: publish the latest build
-    needs: demo
+    needs: [format, rust, package, cross-check, typescript, demo, demo-check, smoke, host-desktop]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -349,6 +394,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
+          pattern: demo-*
           path: dist
           merge-multiple: true
       - name: Replace the latest release
@@ -356,6 +402,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
+          test "$(ls dist | wc -l)" -eq 9 || { echo "expected nine demo builds in dist:"; ls -la dist; exit 1; }
           gh release delete latest --repo "$REPO" --cleanup-tag --yes || true
           gh release create latest dist/* --repo "$REPO" --target "$GITHUB_SHA" --latest \
             --title "Latest build" \
@@ -363,7 +410,7 @@ jobs:
 
   pages:
     name: deploy the web demo to Pages
-    needs: demo
+    needs: [format, rust, package, cross-check, typescript, demo, demo-check, smoke, host-desktop]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -372,7 +419,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.retry.outputs.page_url }}
     concurrency:
       group: pages
       cancel-in-progress: true
@@ -389,6 +436,17 @@ jobs:
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: ${{ runner.temp }}/site
       - id: deployment
+        continue-on-error: true
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      - if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+      - id: retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
