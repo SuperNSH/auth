@@ -20,9 +20,9 @@ correctly and stops there.
   **at their default branches**: master carries the TanStack-based API this demo
   uses (`@tanstack/form-core` / `@tanstack/query-core`, installed with
   `bun install` inside each sibling — the demo does not declare those packages
-  itself). Older siblings will not compile here.
-  adjust if your checkouts live elsewhere). They are external dependencies,
-  not part of this repository.
+  itself). Older siblings will not compile here. They are external
+  dependencies, not part of this repository. Adjust the paths if your
+  checkouts live elsewhere.
 - `bun`, only if you want to run the sibling libraries' own test suites; the
   demo's gates need just `nsh`.
 
@@ -31,8 +31,8 @@ correctly and stops there.
 ```sh
 cd examples/demo
 mkdir -p node_modules
-ln -s ~/fo/nsh-form/packages/nsh-form node_modules/nsh-form
-ln -s ~/fo/nsh-query/packages/nsh-query node_modules/nsh-query
+ln -s ~/fo/nsh-form node_modules/nsh-form
+ln -s ~/fo/nsh-query node_modules/nsh-query
 ```
 
 The demo declares `nsh-auth` as a path dependency on the repository root in
@@ -72,7 +72,7 @@ cd examples/demo
 nsh run --target web --port 8790
 ```
 
-The web surface runs `App.tsx` like every other: nsh-query loads on the 0.6.0
+The web surface runs `App.tsx` like every other: nsh-query loads on the
 web runtime, and `nsh test --target web App.test.tsx --filter "no host"` signs
 in through the paste-back box in a headless Chrome and reaches the profile
 card. A popup the browser blocks reports `no_launcher`.
@@ -134,11 +134,11 @@ its type errors there alone.
 
 ```ts
 createAuth({ clientId, redirectUri, mockBaseUrl }) // => Auth with Signal fields
-auth.session(); // Signal<Session | null>: { provider, accessToken, refreshToken?, idToken?, expiresAt, scope }
+auth.session(); // Signal<Session | null>: { provider, accessToken, refreshToken?, idToken?, authorizationCode?, expiresAt, scope }
 auth.user();    // Signal<UserInfo | null>: { id, name?, email?, picture?, raw }
 auth.status();  // Signal<"idle" | "authorizing" | "exchanging" | "authenticated" | "refreshing" | "error">
 auth.error();   // Signal<AuthError | null>; code: access_denied, state_mismatch, nonce_mismatch,
-                // expired_code, invalid_grant, network, broker_error, store_error, no_launcher, unknown
+                // expired_code, invalid_grant, network, server_error, broker_error, store_error, no_launcher, interrupted, unknown
 auth.signIn(provider);        // builds the authorize URL and launches it (see above)
 auth.handleRedirect(url);     // the paste-back / web-bridge path
 auth.refresh();               // single-flight: parallel calls share one request
@@ -186,7 +186,7 @@ not reach the OAuth flow: `signIn(provider)` takes no options, so a
 
 ## Web runtime notes
 
-Three web-runtime gaps of nsh 0.4.0 are gone on 0.6.0, each re-checked by
+Three web-runtime gaps of nsh 0.4.0 are gone since 0.6.0, each re-checked by
 running the demo in a real browser (`nsh run --target web` and
 `nsh test --target web`):
 

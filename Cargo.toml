@@ -8,7 +8,7 @@ repository.workspace = true
 authors.workspace = true
 readme = "README.md"
 keywords = ["nsh", "oauth", "oidc", "pkce", "sign-in"]
-include = ["/Cargo.toml", "/LICENSE", "/README.md", "/nsh.json", "/src/**", "/tsx/**"]
+include = ["/Cargo.toml", "/LICENSE", "/README.md", "/THIRD_PARTY_NOTICES.md", "/nsh.json", "/src/**", "/tsx/**"]
 
 [workspace]
 members = ["crates/nsh-auth-keyring"]

@@ -129,7 +129,7 @@ phase-2 note this task was asked to record:
 1. **Feature-gated module in `src`** (e.g. `src/store_keyring.rs`
    behind a `keyring` cargo feature, off by default so iOS/Android/web
    builds never pull dbus or windows-sys). Cleanest for consumers, but it
-   edits `src/Cargo.toml` and (honestly) the doc comment on the
+   edits the root `Cargo.toml` and (honestly) the doc comment on the
    trait itself — `store.rs:10-12` says secure stores "live in the embedding
    hosts", which phase 2 would amend to "or this crate's feature-gated
    desktop store". Those files belong to the rust-core area historically;

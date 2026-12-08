@@ -7,9 +7,9 @@ secure storage), `NativeSignInModule.swift` adds the native SDK sign-ins
 iOS host app in `examples/host-ios` registers both modules on an `NshAppView`
 before loading the bundle.
 
-API ground truth: the `NativeShell` 0.4.0 swiftinterface in
-`$(brew --prefix nsh)/libexec/embed/ios/NativeShell.xcframework` and
-`examples/embed-ios` in the 0.4.0 source. Nothing here is guessed.
+API ground truth: the `NativeShell` 0.8.1 swiftinterface in the embedding
+framework that `tools/fetch-nsh-embed.sh ios` downloads, and
+`examples/embed-ios` in the 0.8.1 source. Nothing here is guessed.
 
 ## Contract with `tsx/`
 
@@ -31,7 +31,7 @@ The app must declare the names in its `nsh.json`: `"capabilities": { "host":
   session cannot capture redirects meant for foreign schemes (RFC 8252).
 - `auth.authorize` opens `ASWebAuthenticationSession` with
   `prefersEphemeralWebBrowserSession = false` (provider cookies persist).
-  Rejection messages are plain strings — the 0.4.0 `NshHostReply.reject(_:)`
+  Rejection messages are plain strings — `NshHostReply.reject(_:)`
   takes a message — so the TSX side matches the literal `"cancelled"`.
 - `auth.config`: `provider`/`autoStart` come only from the host process's own
   launch arguments (`--provider google` or `--provider=google`, as passed by

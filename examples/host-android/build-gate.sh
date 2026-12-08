@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 BREW_PREFIX="$(brew --prefix 2>/dev/null || echo /opt/homebrew)"
-export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$HOME/.nsh/bin:$BREW_PREFIX/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$HOME/.nsh/bin:$BREW_PREFIX/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 [ -x "$JAVA_HOME/bin/java" ] || { echo "error: Android Studio JBR not found at $JAVA_HOME" >&2; exit 1; }
 [ -d "$ANDROID_HOME" ] || { echo "error: Android SDK not found at $ANDROID_HOME" >&2; exit 1; }

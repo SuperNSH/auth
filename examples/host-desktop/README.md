@@ -25,8 +25,7 @@ read the crate's signals directly. Sign-out calls `sign_out()`.
   `nsh-http` (the paths assume `~/nsh/http`; adjust if your checkout
   lives elsewhere). It is an external dependency, not part of this
   repository, and stays read-only for this build:
-  `examples/host-desktop/Cargo.toml` refers to
-  `../../../http/crates/nsh-http`.
+  `examples/host-desktop/Cargo.toml` refers to `../../../http`.
 
 ## Which transport
 
