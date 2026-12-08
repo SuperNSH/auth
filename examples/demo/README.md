@@ -72,7 +72,7 @@ cd examples/demo
 nsh run --target web --port 8790
 ```
 
-The web surface runs `App.tsx` like every other: nsh-query loads on the 0.6.0
+The web surface runs `App.tsx` like every other: nsh-query loads on the
 web runtime, and `nsh test --target web App.test.tsx --filter "no host"` signs
 in through the paste-back box in a headless Chrome and reaches the profile
 card. A popup the browser blocks reports `no_launcher`.
@@ -186,7 +186,7 @@ not reach the OAuth flow: `signIn(provider)` takes no options, so a
 
 ## Web runtime notes
 
-Three web-runtime gaps of nsh 0.4.0 are gone on 0.6.0, each re-checked by
+Three web-runtime gaps of nsh 0.4.0 are gone since 0.6.0, each re-checked by
 running the demo in a real browser (`nsh run --target web` and
 `nsh test --target web`):
 

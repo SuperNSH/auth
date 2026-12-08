@@ -48,7 +48,7 @@ no secret ever travels in a request from the app.
    parses. Names must be listed under `capabilities.host`.
 2. **The web** (`platform.os === "web"`). `openUrl` opens the authorize page in
    a new tab. **The redirect cannot come back to the app that started the
-   flow, in nsh 0.6.0 too**: the web runtime's `openUrl` is
+   flow, on the current web runtime**: the web runtime's `openUrl` is
    `window.open(url, "_blank")` (`crates/nsh-platform-web/web/nsh.js`), and the
    only inbound URL it has is the address of the page the app itself runs on
    (`UrlScheme.url()`, `crates/nsh-core/src/url_scheme.rs`), so a redirect to
