@@ -134,11 +134,11 @@ its type errors there alone.
 
 ```ts
 createAuth({ clientId, redirectUri, mockBaseUrl }) // => Auth with Signal fields
-auth.session(); // Signal<Session | null>: { provider, accessToken, refreshToken?, idToken?, expiresAt, scope }
+auth.session(); // Signal<Session | null>: { provider, accessToken, refreshToken?, idToken?, authorizationCode?, expiresAt, scope }
 auth.user();    // Signal<UserInfo | null>: { id, name?, email?, picture?, raw }
 auth.status();  // Signal<"idle" | "authorizing" | "exchanging" | "authenticated" | "refreshing" | "error">
 auth.error();   // Signal<AuthError | null>; code: access_denied, state_mismatch, nonce_mismatch,
-                // expired_code, invalid_grant, network, broker_error, store_error, no_launcher, unknown
+                // expired_code, invalid_grant, network, server_error, broker_error, store_error, no_launcher, interrupted, unknown
 auth.signIn(provider);        // builds the authorize URL and launches it (see above)
 auth.handleRedirect(url);     // the paste-back / web-bridge path
 auth.refresh();               // single-flight: parallel calls share one request
