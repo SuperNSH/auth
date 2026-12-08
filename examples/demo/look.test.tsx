@@ -1,7 +1,7 @@
 import { open, test } from "nsh/test";
 import { PREVIEW_USERINFO_URL } from "./src/dev/fixtures";
 
-const OUT = "/Users/hmziq/fo/nsh-auth/docs/evidence/demo";
+const OUT = "../../docs/evidence/demo";
 
 test("the demo UI pieces in both appearances", async () => {
   const app = await open("./preview.tsx", {

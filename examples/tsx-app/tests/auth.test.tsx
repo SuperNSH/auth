@@ -16,7 +16,7 @@ const FACEBOOK_ME = "https://graph.facebook.com/me?fields=id,name,email,picture"
 const GOOGLE_WEB_AUDIENCE = "nsh-auth-sandbox-web.apps.googleusercontent.com";
 const APPLE_BUNDLE_ID = "dev.nshauth.sandbox";
 const SESSION_KEY = "nsh-auth:session";
-const EVIDENCE = "/Users/hmziq/fo/nsh-auth/docs/evidence/ts-core";
+const EVIDENCE = "../../docs/evidence/ts-core";
 const PROVIDERS = ["google", "facebook", "discord", "github", "apple", "microsoft", "x", "oidc", "mock"] as const;
 type ProviderName = (typeof PROVIDERS)[number];
 

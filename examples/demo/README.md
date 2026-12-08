@@ -20,9 +20,9 @@ correctly and stops there.
   **at their default branches**: master carries the TanStack-based API this demo
   uses (`@tanstack/form-core` / `@tanstack/query-core`, installed with
   `bun install` inside each sibling — the demo does not declare those packages
-  itself). Older siblings will not compile here.
-  adjust if your checkouts live elsewhere). They are external dependencies,
-  not part of this repository.
+  itself). Older siblings will not compile here. They are external
+  dependencies, not part of this repository. Adjust the paths if your
+  checkouts live elsewhere.
 - `bun`, only if you want to run the sibling libraries' own test suites; the
   demo's gates need just `nsh`.
 
@@ -31,8 +31,8 @@ correctly and stops there.
 ```sh
 cd examples/demo
 mkdir -p node_modules
-ln -s ~/fo/nsh-form/packages/nsh-form node_modules/nsh-form
-ln -s ~/fo/nsh-query/packages/nsh-query node_modules/nsh-query
+ln -s ~/fo/nsh-form node_modules/nsh-form
+ln -s ~/fo/nsh-query node_modules/nsh-query
 ```
 
 The demo declares `nsh-auth` as a path dependency on the repository root in
