@@ -45,6 +45,9 @@ async fn eight_parallel_refreshes_share_one_token_request() {
         json!({"access_token": "at-2", "refresh_token": "rt-2", "expires_in": 3600}).to_string(),
     );
 
+    // Hold the request so every caller reaches the same flight.
+    setup.mock.set_delay("/token", 250);
+
     let auth = &setup.auth;
     let (a, b, c, d, e, f, g, h) = tokio::join!(
         auth.refresh(),
