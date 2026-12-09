@@ -1,9 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-09
 
 - Require NSH 0.9.
 - The Rust crate and the TSX package live at the repository root (`src/`, `tsx/`); the public imports are unchanged: `nsh-auth` and `nsh-auth/testing`.
+- CI run [48341496078](https://github.com/SuperNSH/auth/actions/runs/48341496078) passed every Linux, Windows, Android and web job; with GitHub's macOS runners unavailable, the macOS and iOS jobs' commands passed locally on 2026-12-09.
 
 ## [0.1.0] - 2026-11-24
 
