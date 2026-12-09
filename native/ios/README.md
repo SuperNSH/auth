@@ -7,9 +7,9 @@ secure storage), `NativeSignInModule.swift` adds the native SDK sign-ins
 iOS host app in `examples/host-ios` registers both modules on an `NshAppView`
 before loading the bundle.
 
-API ground truth: the `NativeShell` 0.8.1 swiftinterface in the embedding
+API ground truth: the `NativeShell` 0.9.0 swiftinterface in the embedding
 framework that `tools/fetch-nsh-embed.sh ios` downloads, and
-`examples/embed-ios` in the 0.8.1 source. Nothing here is guessed.
+`examples/embed-ios` in the 0.9.0 source. Nothing here is guessed.
 
 ## Contract with `tsx/`
 

@@ -107,10 +107,10 @@ exactly the registered `callback` (empty or `/`) - any other URI routed by the
 filter is ignored, so a forged intent cannot finish the call. The launcher
 extras are read only from the intent that creates the activity (`onCreate`); a
 warm instance's `onNewIntent` never reconfigures sign-in.
-`NshView` APIs follow the 0.8.1 embed example
+`NshView` APIs follow the 0.9.0 embed example
 (`examples/embed-android` and
 `crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java` in the
-v0.8.1 source).
+v0.9.0 source).
 
 ## Process-death resilience
 
