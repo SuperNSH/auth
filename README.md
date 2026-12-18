@@ -25,7 +25,7 @@ In a TSX app:
 nsh add nsh-auth
 ```
 
-Needs NSH 0.10.0 or later. The TSX imports are `nsh-auth` and, for the protocol helpers used by the test suite, `nsh-auth/testing`.
+Needs NSH 0.10.1 or later. The TSX imports are `nsh-auth` and, for the protocol helpers used by the test suite, `nsh-auth/testing`.
 
 ## Try the demo
 
