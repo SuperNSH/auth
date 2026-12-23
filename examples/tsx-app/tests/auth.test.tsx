@@ -641,6 +641,22 @@ test("a stale host callback from a superseded sign-in is dropped and the active 
   scenario.reset();
   const hostStore = new Map<string, unknown>();
   let authorizeCalls = 0;
+  let releaseFirst!: () => void;
+  let releaseSecond!: () => void;
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  const secondGate = new Promise<void>((resolve) => {
+    releaseSecond = resolve;
+  });
+  let markFirstDone!: () => void;
+  const firstDone = new Promise<void>((resolve) => {
+    markFirstDone = resolve;
+  });
+  let markBothStarted!: () => void;
+  const bothStarted = new Promise<void>((resolve) => {
+    markBothStarted = resolve;
+  });
   const app = await open("../App.tsx", {
     clock: { time: 0 },
     network: mockRoutes(keys),
@@ -650,16 +666,29 @@ test("a stale host callback from a superseded sign-in is dropped and the active 
         ...hostOptions({ store: hostStore, onAuthorize: (url) => url }).handlers,
         "auth.authorize": async ({ url }: { url: string }) => {
           authorizeCalls += 1;
+          const call = authorizeCalls;
           scenario.nonce = authorizeParts(url).nonce ?? "";
           const answer = { callbackUrl: `nsh.auth.sandbox://callback?code=host-code&state=${authorizeParts(url).state}` };
-          if (authorizeCalls === 1) await new Promise((resolve) => setTimeout(resolve, 2500));
+          if (call === 1) {
+            await firstGate;
+            markFirstDone();
+            return answer;
+          }
+          markBothStarted();
+          await secondGate;
           return answer;
         },
       },
     },
   });
+  await bothStarted;
   await app.waitFor("text:status authorizing");
+  releaseSecond();
   await app.waitFor("text:status authenticated", { timeout: 15000 });
+  releaseFirst();
+  await firstDone;
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(authorizeCalls).toBe(2);
   expect(app.shows("text:status authenticated")).toBe(true);
   expect(app.shows("text:error state_mismatch")).toBe(false);
   expect(app.shows("text:provider mock")).toBe(true);
