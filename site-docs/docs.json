@@ -1,0 +1,72 @@
+{
+  "$schema": "https://supernsh.dev/schemas/site-docs.v1.json",
+  "slug": "auth",
+  "name": "nsh-auth",
+  "shortName": "Auth",
+  "tagline": "RFC 8252 OAuth 2.0 and OIDC sign-in with PKCE S256 across 9 providers, native browser launchers, and OS keyring persistence.",
+  "surface": "Rust + TSX",
+  "install": {
+    "tsx": "nsh add nsh-auth",
+    "rust": "cargo add nsh-auth nsh-auth-keyring"
+  },
+  "targets": ["macOS", "iOS", "Android", "Windows", "Linux", "Web"],
+  "features": [
+    {
+      "title": "RFC 8252 system-browser flows",
+      "body": "Uses ASWebAuthenticationSession, Android Custom Tabs, and desktop loopback with PKCE S256—never insecure embedded webviews."
+    },
+    {
+      "title": "Nine built-in providers",
+      "body": "Google, Apple, GitHub, Microsoft, Discord, Facebook, X, Generic OIDC, and a deterministic local Mock provider for CI."
+    },
+    {
+      "title": "OS keyring & single-flight refresh",
+      "body": "Pair with nsh-auth-keyring for encrypted token persistence and automatic single-flight refresh before expiry."
+    }
+  ],
+  "examples": [
+    {
+      "label": "Rust",
+      "file": "snippets/hero.rs",
+      "displayFile": "src/auth/login.rs",
+      "lang": "rust"
+    },
+    {
+      "label": "TSX",
+      "file": "snippets/hero.tsx",
+      "displayFile": "src/screens/sign-in.tsx",
+      "lang": "typescript"
+    }
+  ],
+  "groups": [
+    {
+      "label": "Getting Started",
+      "tab": "get-started",
+      "items": [
+        { "slug": "overview", "file": "overview.md", "title": "Overview & Installation", "lang": "both" }
+      ]
+    },
+    {
+      "label": "Guides",
+      "tab": "guides",
+      "items": [
+        { "slug": "guides/providers", "file": "guides/providers.md", "title": "Providers & Broker Setup", "lang": "both" },
+        { "slug": "guides/platforms-and-storage", "file": "guides/platforms-and-storage.md", "title": "Platforms & Keyring Storage", "lang": "rust" }
+      ]
+    },
+    {
+      "label": "Examples",
+      "tab": "examples",
+      "items": [
+        { "slug": "examples/basic", "file": "examples/basic.md", "title": "Sign-In & Session Restore", "lang": "tsx" }
+      ]
+    },
+    {
+      "label": "API Reference",
+      "tab": "api",
+      "items": [
+        { "slug": "api/rust-and-tsx", "file": "api/rust-and-tsx.md", "title": "Rust & TSX API", "lang": "both" }
+      ]
+    }
+  ]
+}
