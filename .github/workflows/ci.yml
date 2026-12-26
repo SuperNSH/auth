@@ -25,7 +25,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   # why: kache stores test programs unless this is 0, and its action ignores `cache-executables: false`.
   KACHE_CACHE_EXECUTABLES: "0"
-  NSH_VERSION: v0.11.0
+  NSH_VERSION: v0.11.1
   LINUX_PACKAGES: dbus dbus-user-session libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev clang llvm
 
 jobs:
@@ -244,7 +244,7 @@ jobs:
           sudo ln -sfn "$JAVA_HOME" "/Applications/Android Studio.app/Contents/jbr/Contents/Home"
           mkdir -p "$HOME/Library/Android"
           ln -sfn "$ANDROID_HOME" "$HOME/Library/Android/sdk"
-      - name: Fetch the NSH 0.11.0 embedding frameworks
+      - name: Fetch the NSH 0.11.1 embedding frameworks
         run: bash tools/fetch-nsh-embed.sh all
       - name: Install NSH
         run: |
@@ -336,11 +336,11 @@ jobs:
       - name: Place the sibling libraries the demo imports
         shell: bash
         run: ./tools/ci/place-demo-deps.sh
-      - name: Build NSH's crates from the v0.11.0 source for the iOS package
+      - name: Build NSH's crates from the v0.11.1 source for the iOS package
         if: matrix.target == 'ios-simulator'
         shell: bash
         run: |
-          git clone --quiet --depth 1 --branch v0.11.0 https://github.com/longbridge/nsh "$RUNNER_TEMP/nsh-src"
+          git clone --quiet --depth 1 --branch v0.11.1 https://github.com/longbridge/nsh "$RUNNER_TEMP/nsh-src"
           mkdir -p examples/demo/.cargo
           {
             echo "[patch.crates-io]"
