@@ -13,7 +13,7 @@ summary: Native-first OAuth 2.0 and OIDC sign-in with PKCE S256 across 9 provide
 
 ## Installation
 
-Requires NSH `>= 0.11.0`. Add `nsh-auth-keyring` alongside `nsh-auth` if you want OS keychain persistence on desktop targets.
+Requires NSH `>= 0.11.1`. Add `nsh-auth-keyring` alongside `nsh-auth` if you want OS keychain persistence on desktop targets.
 
 ```bash
 # TSX + Rust workspace

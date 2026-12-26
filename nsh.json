@@ -1,5 +1,5 @@
 {
-  "nsh": ">=0.11.0",
+  "nsh": ">=0.11.1",
   "exports": {
     "nsh-auth": "tsx/index.ts",
     "nsh-auth/testing": "tsx/testing.ts"
