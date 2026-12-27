@@ -228,8 +228,9 @@ jobs:
         working-directory: examples/tsx-app
         run: |
           nsh check
+          set -o pipefail
           nsh build 2>&1 | tee build.log
-          ! grep -i warn build.log | grep -v 'without a doc comment'
+          if grep -i warn build.log | grep -v 'without a doc comment'; then exit 1; fi
           nsh test
           bun test
       - name: Mock provider suite
@@ -396,8 +397,9 @@ jobs:
         working-directory: examples/demo
         run: |
           nsh check
+          set -o pipefail
           nsh build 2>&1 | tee build.log
-          ! grep -i warn build.log | grep -v 'without a doc comment'
+          if grep -i warn build.log | grep -v 'without a doc comment'; then exit 1; fi
           nsh test
 
   smoke:
@@ -574,7 +576,7 @@ jobs:
 
   publish:
     name: publish the latest build
-    needs: [format, rust, package, cross-check, typescript, demo, demo-check, smoke]
+    needs: [format, rust, package, cross-check, typescript, android-e2e, packaged-e2e, demo, demo-check, smoke]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -630,7 +632,7 @@ jobs:
 
   pages:
     name: deploy the web demo to Pages
-    needs: [format, rust, package, cross-check, typescript, demo, demo-check, smoke]
+    needs: [format, rust, package, cross-check, typescript, android-e2e, packaged-e2e, demo, demo-check, smoke]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
