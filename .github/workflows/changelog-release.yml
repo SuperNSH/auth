@@ -1,10 +1,10 @@
 name: Changelog Release
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [master]
-    paths:
-      - "CHANGELOG.md"
   workflow_dispatch:
 
 concurrency:
@@ -17,11 +17,12 @@ permissions:
 
 jobs:
   release:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
-      should_publish: ${{ steps.plan.outputs.should_publish }}
+      should_publish: ${{ steps.green.outputs.should_publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -54,13 +55,33 @@ jobs:
             echo "should_publish=$should_publish"
           } | tee -a "$GITHUB_OUTPUT"
 
+      - name: Release a commit only after its whole CI run passed
+        id: green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAGGED: ${{ steps.plan.outputs.tagged }}
+          PUBLISH: ${{ steps.plan.outputs.should_publish }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          passed=$(gh run list --workflow ci.yml --branch master --event push --commit "$sha" --status success --json databaseId --jq length)
+          release=true
+          if [ "$TAGGED" = false ] && [ "$passed" = 0 ]; then
+            echo "no successful CI run for $sha; not releasing it"
+            release=false
+            PUBLISH=false
+          fi
+          {
+            echo "release=$release"
+            echo "should_publish=$PUBLISH"
+          } | tee -a "$GITHUB_OUTPUT"
+
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
-        if: steps.plan.outputs.tagged == 'false'
+        if: steps.plan.outputs.tagged == 'false' && steps.green.outputs.release == 'true'
         with:
           toolchain: stable
 
       - name: Bump, tag and push
-        if: steps.plan.outputs.tagged == 'false'
+        if: steps.plan.outputs.tagged == 'false' && steps.green.outputs.release == 'true'
         env:
           VERSION: ${{ steps.plan.outputs.version }}
           TAG: ${{ steps.plan.outputs.tag }}
@@ -74,6 +95,7 @@ jobs:
           git push --atomic origin HEAD:master "$TAG"
 
       - name: Create the GitHub release
+        if: steps.green.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.plan.outputs.version }}
