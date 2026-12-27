@@ -234,6 +234,7 @@ impl PendingRedirect for SchemeRedirect {
                 }
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
                 {
+                    let _ = self.ephemeral;
                     let link = matching_link(scheme, state);
                     let open = async {
                         open_browser(&url).await?;

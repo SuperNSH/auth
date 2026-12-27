@@ -3,6 +3,8 @@ use crate::error::AuthError;
 use nsh::jni::JNIEnv;
 use nsh::jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use nsh::{activity, proxy};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
@@ -13,6 +15,14 @@ const AUTH_TAB_EXTRA: &str = "androidx.browser.auth.extra.LAUNCH_AUTH_TAB";
 const REDIRECT_EXTRA: &str = "androidx.browser.auth.extra.REDIRECT_SCHEME";
 const FLAG_ACTIVITY_SINGLE_TOP: i32 = 0x2000_0000;
 const FLAG_ACTIVITY_CLEAR_TOP: i32 = 0x0400_0000;
+
+type Started = Pin<
+    Box<
+        dyn Future<Output = Result<activity::ActivityResult, activity::ActivityError>>
+            + Send
+            + 'static,
+    >,
+>;
 
 pub(crate) enum Tab {
     Callback(String),
@@ -166,7 +176,9 @@ pub(crate) async fn custom_tab(
 ) -> Result<Tab, AuthError> {
     let started = nsh::with_env(|env| {
         let intent = tab_intent(env, url, scheme, ephemeral)?;
-        Ok(activity::start_for_result(env, &intent))
+        // why: nsh's opaque future captures the JNI borrows in edition 2024; boxing it drops them.
+        let started: Started = Box::pin(activity::start_for_result(env, &intent));
+        Ok(started)
     })
     .map_err(jni)?;
     let launched = Instant::now();

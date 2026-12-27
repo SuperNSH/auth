@@ -138,6 +138,12 @@ mod storage {
     }
 }
 
+impl Default for NativeAuth {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[class]
 impl NativeAuth {
     pub fn new() -> NativeAuth {
@@ -201,11 +207,13 @@ impl NativeAuth {
     }
 
     pub async fn sign_in_native(
-        _this: Instance<Self>,
+        this: Instance<Self>,
         provider: String,
         nonce: String,
         audience: Option<String>,
     ) -> Result<Option<NativeSignInResult>, JsError> {
+        // why: nsh makes a method an instance method only when its first parameter is named this.
+        let _ = this;
         let provider = native_id(&provider)?;
         let credential = launch::native_sign_in(provider, &nonce, audience.as_deref())
             .await
@@ -218,7 +226,8 @@ impl NativeAuth {
         }))
     }
 
-    pub async fn sign_out_native(_this: Instance<Self>, provider: String) -> Result<(), JsError> {
+    pub async fn sign_out_native(this: Instance<Self>, provider: String) -> Result<(), JsError> {
+        let _ = this;
         launch::native_sign_out(native_id(&provider)?)
             .await
             .map_err(into_js)
