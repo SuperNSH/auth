@@ -10,12 +10,12 @@ LOG=$(mktemp)
 . tools/e2e/lib.sh
 
 xcrun simctl install "$udid" "$app"
-xcrun simctl spawn "$udid" log stream --level info --style compact --predicate 'eventMessage CONTAINS "NSH_AUTH_E2E"' > "$LOG" &
-stream=$!
-trap 'kill $stream' EXIT
-sleep 5
+started=$(date '+%Y-%m-%d %H:%M:%S')
 
-read_log() { :; }
+# why: "log stream" can attach after the app's first lines on a slow simulator; "log show" reads them back.
+read_log() {
+  xcrun simctl spawn "$udid" log show --start "$started" --info --style compact --predicate 'eventMessage CONTAINS "NSH_AUTH_E2E" AND process != "log"' > "$LOG"
+}
 dump_log() {
   cat "$LOG"
   xcrun simctl spawn "$udid" log show --last 5m --info --style compact --predicate 'process CONTAINS "auth"' | tail -n 200
