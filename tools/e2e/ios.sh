@@ -14,7 +14,7 @@ started=$(date '+%Y-%m-%d %H:%M:%S')
 
 # why: "log stream" can attach after the app's first lines on a slow simulator; "log show" reads them back.
 read_log() {
-  xcrun simctl spawn "$udid" log show --start "$started" --info --style compact --predicate 'eventMessage CONTAINS "NSH_AUTH_E2E" AND process != "log"' > "$LOG"
+  xcrun simctl spawn "$udid" log show --start "$started" --info --style compact --predicate 'eventMessage CONTAINS "NSH_AUTH_E2E"' > "$LOG"
 }
 dump_log() {
   cat "$LOG"
