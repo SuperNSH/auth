@@ -10,6 +10,7 @@ export type AuthErrorCode =
   | "store_error"
   | "no_launcher"
   | "interrupted"
+  | "timeout"
   | "unknown";
 
 export class AuthError extends Error {

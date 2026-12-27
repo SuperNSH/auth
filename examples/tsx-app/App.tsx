@@ -1,6 +1,6 @@
 import { host, mount, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { createAuth, type ProviderId } from "nsh-auth";
+import { createAuth, type AuthConfig, type Platform, type ProviderId } from "nsh-auth";
 
 const PROVIDERS: ProviderId[] = ["google", "facebook", "discord", "github", "apple", "microsoft", "x", "oidc", "mock"];
 
@@ -21,14 +21,73 @@ const nativeAudiences =
 
 const authorizeUrlDraft = signal("");
 
+interface FakeSheet {
+  platform: string;
+  answer: "approve" | "cancel" | "hang";
+  stored?: string;
+}
+
+const nativeSaved = signal("");
+const sheetOpens = signal(0);
+
+function fakePlatform(fake: FakeSheet): Platform {
+  const values = new Map<string, string>(fake.stored ? [["nsh-auth:session", fake.stored]] : []);
+  let redirect = "";
+  return {
+    name: () => fake.platform,
+    hasNativeSignIn: () => false,
+    prepare: (redirectUri) => {
+      redirect = redirectUri.replace("//127.0.0.1/", "//127.0.0.1:9999/");
+      return redirect;
+    },
+    open: (_url, state) => {
+      sheetOpens.set(sheetOpens() + 1);
+      if (fake.answer === "approve") return Promise.resolve(`${redirect}?code=sandbox-code&state=${state}`);
+      if (fake.answer === "cancel") {
+        return Promise.reject(Object.assign(new Error("the sheet was closed"), { code: "access_denied" }));
+      }
+      return new Promise<string>(() => {});
+    },
+    cancel: () => {},
+    signInNative: async () => null,
+    signOutNative: async () => {},
+    storeAvailable: async () => true,
+    storeLoad: async (key) => values.get(key) ?? null,
+    storeSave: async (key, value) => {
+      values.set(key, value);
+      nativeSaved.set("saved");
+    },
+    storeClear: async (key) => {
+      values.delete(key);
+      nativeSaved.set("cleared");
+    },
+  };
+}
+
+const fakeSheet = host.params.fakeSheet as FakeSheet | undefined;
+const overrides = (host.params.config ?? {}) as Partial<AuthConfig>;
+
 const auth = createAuth({
   clientId: "nsh-auth-sandbox.apps.googleusercontent.com",
   redirectUri: "nsh.auth.sandbox://callback",
   brokerUrl: typeof brokerParam === "string" ? brokerParam : undefined,
   nativeAudiences,
+  storage: fakeSheet || host.available() ? "auto" : "memory",
+  platform: fakeSheet ? fakePlatform(fakeSheet) : undefined,
   clock: { nowMs: () => Date.now() },
   onAuthorizeUrl: (url) => authorizeUrlDraft.set(url),
+  ...overrides,
 });
+
+const firstOutcome = signal("");
+
+function signInTwice(): void {
+  auth.signIn("mock").then(
+    () => firstOutcome.set("resolved"),
+    (cause: unknown) => firstOutcome.set(cause instanceof Error ? cause.message : String(cause)),
+  );
+  auth.signIn("mock").catch(() => {});
+}
 
 const callbackDraft = signal("");
 
@@ -79,6 +138,15 @@ function App() {
           Sign out now
         </Text>
       </If>
+      <Text testID="cancel" role="button" accessibilityLabel="Cancel sign in" onPress={() => auth.cancel()} class="text-muted-foreground">
+        Cancel
+      </Text>
+      <Text testID="sign-in-twice" role="button" accessibilityLabel="Sign in twice" onPress={() => signInTwice()} class="text-muted-foreground">
+        Twice
+      </Text>
+      <Text testID="first-outcome" class="text-muted-foreground">{`first ${firstOutcome()}`}</Text>
+      <Text testID="native-store" class="text-muted-foreground">{`native ${nativeSaved()}`}</Text>
+      <Text testID="sheets" class="text-muted-foreground">{`sheets ${sheetOpens()}`}</Text>
       <If when={auth.error()}>
         {(failure) => (
           <Text testID="error" role="alert" class="text-destructive">

@@ -132,7 +132,7 @@ export function providerConfig(id: ProviderId, mockBaseUrl: string = DEFAULT_MOC
         authorizeUrl: "https://x.com/i/oauth2/authorize",
         tokenUrl: "https://api.x.com/2/oauth2/token",
         tokenMethod: "POST",
-        userinfoUrl: "https://api.x.com/2/users/me",
+        userinfoUrl: "https://api.x.com/2/users/me?user.fields=profile_image_url",
         revokeUrl: "https://api.x.com/2/oauth2/revoke",
         jwksUrl: null,
         issuer: null,

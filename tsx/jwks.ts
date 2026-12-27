@@ -1,5 +1,6 @@
 import { base64urlDecode } from "./base64";
 import { AuthError } from "./errors";
+import { parseObject, request } from "./http";
 
 const RS256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
 
@@ -52,16 +53,10 @@ export async function verifyIdToken(options: VerifyOptions): Promise<Record<stri
   if (jwt.header.alg !== "RS256") {
     throw new AuthError("unknown", `id token alg ${String(jwt.header.alg)} is not RS256`);
   }
-  let keys: Jwk[];
-  try {
-    const response = await fetch(options.jwksUrl);
-    if (!response.ok) throw new Error(`status ${response.status}`);
-    const body = (await response.json()) as { keys?: Jwk[] };
-    keys = body.keys ?? [];
-  } catch (error) {
-    if (error instanceof AuthError) throw error;
-    throw new AuthError("network", `JWKS fetch failed: ${String(error)}`);
-  }
+  const reply = await request(options.jwksUrl);
+  const body = reply.ok ? parseObject(reply.text) : null;
+  if (!body) throw new AuthError("network", `JWKS fetch failed with status ${reply.status}`);
+  const keys = (body as { keys?: Jwk[] }).keys ?? [];
   const kid = typeof jwt.header.kid === "string" ? jwt.header.kid : null;
   const candidates = keys.filter((key) => key.kty === "RSA" && (kid === null || key.kid === kid));
   if (candidates.length === 0) throw new AuthError("unknown", "no JWKS key matches the id token");

@@ -1,19 +1,27 @@
 import { AuthError } from "./errors";
+import { parseObject, request } from "./http";
 import type { ProviderId } from "./providers";
 import type { UserInfo } from "./types";
 
 export async function fetchUserInfo(url: string, accessToken: string): Promise<Record<string, unknown>> {
-  let response: Response;
+  const reply = await request(url, { headers: { Authorization: `Bearer ${accessToken}`, accept: "application/json" } });
+  if (reply.status >= 500) throw new AuthError("server_error", `userinfo returned ${reply.status}`);
+  if (!reply.ok) throw new AuthError("unknown", `userinfo failed with status ${reply.status}`);
+  const body = parseObject(reply.text);
+  if (!body) throw new AuthError("unknown", "userinfo response is not JSON");
+  return body;
+}
+
+export async function fetchPrimaryEmail(url: string, accessToken: string): Promise<string | undefined> {
   try {
-    response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-  } catch (error) {
-    throw new AuthError("network", `userinfo request failed: ${String(error)}`);
-  }
-  if (!response.ok) throw new AuthError("unknown", `userinfo failed with status ${response.status}`);
-  try {
-    return (await response.json()) as Record<string, unknown>;
+    const reply = await request(url, { headers: { Authorization: `Bearer ${accessToken}`, accept: "application/json" } });
+    if (!reply.ok) return undefined;
+    const emails = JSON.parse(reply.text) as unknown;
+    if (!Array.isArray(emails)) return undefined;
+    const primary = emails.find((entry) => isRecord(entry) && entry.primary === true && entry.verified === true);
+    return isRecord(primary) && typeof primary.email === "string" ? primary.email : undefined;
   } catch {
-    throw new AuthError("unknown", "userinfo response is not JSON");
+    return undefined;
   }
 }
 

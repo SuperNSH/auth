@@ -1,5 +1,6 @@
 import type { Signal } from "nsh";
 import type { AuthError } from "./errors";
+import type { Platform } from "./platform";
 import type { ProviderId } from "./providers";
 
 export type { AuthErrorCode } from "./errors";
@@ -32,16 +33,29 @@ export interface UserInfo {
   raw: unknown;
 }
 
+export interface ProviderSettings {
+  clientId?: string;
+  redirectUri?: string;
+  returnUri?: string;
+  brokerUrl?: string;
+}
+
 export interface AuthConfig {
   clientId: string;
   redirectUri: string;
+  returnUri?: string;
+  providers?: Partial<Record<ProviderId, ProviderSettings>>;
+  oidc?: { issuer: string };
   scopes?: Partial<Record<ProviderId, string[]>>;
   mockBaseUrl?: string;
   brokerUrl?: string;
-  nativeAudiences?: { google?: string; apple?: string };
-  storage?: "auto" | "host" | "memory";
+  nativeAudiences?: { google?: string; apple?: string; facebook?: string };
+  storage?: "auto" | "host" | "native" | "memory";
   clock?: { nowMs(): number };
   onAuthorizeUrl?: (url: string) => void;
+  timeoutMs?: number;
+  ephemeral?: boolean;
+  platform?: Platform;
 }
 
 export interface Auth {
@@ -52,6 +66,9 @@ export interface Auth {
   signIn(provider: ProviderId): Promise<void>;
   signInNative(provider: ProviderId, options?: { audience?: string }): Promise<void>;
   handleRedirect(url: string): Promise<void>;
+  cancel(): void;
+  resume(): Promise<void>;
+  discover(provider: ProviderId): Promise<void>;
   refresh(): Promise<void>;
   signOut(): Promise<void>;
 }
