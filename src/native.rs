@@ -23,6 +23,18 @@ struct Attempt {
 #[class]
 pub struct NativeAuth {
     attempt: RefCell<Attempt>,
+    service: String,
+}
+
+fn store_service() -> String {
+    match nsh_core::data_dir()
+        .as_deref()
+        .and_then(std::path::Path::file_name)
+        .and_then(std::ffi::OsStr::to_str)
+    {
+        Some(app) => format!("nsh-auth.{app}"),
+        None => "nsh-auth".to_owned(),
+    }
 }
 
 fn into_js(error: AuthError) -> JsError {
@@ -47,32 +59,22 @@ mod storage {
     use crate::launch::wait;
     use crate::vault::{Vault, platform_store, unreachable_store};
 
-    fn service() -> String {
-        match nsh_core::app_dirs::data_dir()
-            .as_deref()
-            .and_then(std::path::Path::file_name)
-            .and_then(std::ffi::OsStr::to_str)
-        {
-            Some(app) => format!("nsh-auth.{app}"),
-            None => "nsh-auth".to_owned(),
-        }
-    }
-
-    fn vault() -> Result<Vault, JsError> {
+    fn vault(service: &str) -> Result<Vault, JsError> {
         let store = platform_store().map_err(unavailable)?;
-        Vault::new(store, &service()).map_err(into_js)
+        Vault::new(store, service).map_err(into_js)
     }
 
     async fn run<T: Send + 'static>(
+        service: String,
         work: impl FnOnce(Vault) -> Result<T, JsError> + Send + 'static,
     ) -> Result<T, JsError> {
-        wait::off_thread(move || work(vault()?))
+        wait::off_thread(move || work(vault(&service)?))
             .await
             .unwrap_or_else(|| Err(JsError::Error("the secure store call failed".to_owned())))
     }
 
-    pub(super) async fn available() -> Result<bool, JsError> {
-        let probe = run(|vault| {
+    pub(super) async fn available(service: String) -> Result<bool, JsError> {
+        let probe = run(service, |vault| {
             Ok(vault
                 .entry("probe")
                 .and_then(|entry| entry.get_secret())
@@ -83,8 +85,8 @@ mod storage {
         Ok(probe.unwrap_or(false))
     }
 
-    pub(super) async fn load(key: String) -> Result<Option<String>, JsError> {
-        run(move |vault| {
+    pub(super) async fn load(service: String, key: String) -> Result<Option<String>, JsError> {
+        run(service, move |vault| {
             vault
                 .get(&key)
                 .map_err(into_js)?
@@ -97,12 +99,15 @@ mod storage {
         .await
     }
 
-    pub(super) async fn save(key: String, value: String) -> Result<(), JsError> {
-        run(move |vault| vault.set(&key, value.as_bytes()).map_err(into_js)).await
+    pub(super) async fn save(service: String, key: String, value: String) -> Result<(), JsError> {
+        run(service, move |vault| {
+            vault.set(&key, value.as_bytes()).map_err(into_js)
+        })
+        .await
     }
 
-    pub(super) async fn clear(key: String) -> Result<(), JsError> {
-        run(move |vault| vault.delete(&key).map_err(into_js)).await
+    pub(super) async fn clear(service: String, key: String) -> Result<(), JsError> {
+        run(service, move |vault| vault.delete(&key).map_err(into_js)).await
     }
 }
 
@@ -112,19 +117,23 @@ mod storage {
 
     const WEB: &str = "the browser has no secure store";
 
-    pub(super) async fn available() -> Result<bool, JsError> {
+    pub(super) async fn available(_service: String) -> Result<bool, JsError> {
         Ok(false)
     }
 
-    pub(super) async fn load(_key: String) -> Result<Option<String>, JsError> {
+    pub(super) async fn load(_service: String, _key: String) -> Result<Option<String>, JsError> {
         Err(unavailable(WEB))
     }
 
-    pub(super) async fn save(_key: String, _value: String) -> Result<(), JsError> {
+    pub(super) async fn save(
+        _service: String,
+        _key: String,
+        _value: String,
+    ) -> Result<(), JsError> {
         Err(unavailable(WEB))
     }
 
-    pub(super) async fn clear(_key: String) -> Result<(), JsError> {
+    pub(super) async fn clear(_service: String, _key: String) -> Result<(), JsError> {
         Err(unavailable(WEB))
     }
 }
@@ -134,6 +143,7 @@ impl NativeAuth {
     pub fn new() -> NativeAuth {
         NativeAuth {
             attempt: RefCell::new(Attempt::default()),
+            service: store_service(),
         }
     }
 
@@ -214,28 +224,23 @@ impl NativeAuth {
             .map_err(into_js)
     }
 
-    pub async fn store_available(_this: Instance<Self>) -> Result<bool, JsError> {
-        storage::available().await
+    pub async fn store_available(this: Instance<Self>) -> Result<bool, JsError> {
+        storage::available(this.with(|native| native.service.clone())).await
     }
 
-    pub async fn store_load(_this: Instance<Self>, key: String) -> Result<Option<String>, JsError> {
-        storage::load(key).await
+    pub async fn store_load(this: Instance<Self>, key: String) -> Result<Option<String>, JsError> {
+        storage::load(this.with(|native| native.service.clone()), key).await
     }
 
     pub async fn store_save(
-        _this: Instance<Self>,
+        this: Instance<Self>,
         key: String,
         value: String,
     ) -> Result<(), JsError> {
-        storage::save(key, value).await
+        storage::save(this.with(|native| native.service.clone()), key, value).await
     }
 
-    pub async fn store_clear(_this: Instance<Self>, key: String) -> Result<(), JsError> {
-        storage::clear(key).await
+    pub async fn store_clear(this: Instance<Self>, key: String) -> Result<(), JsError> {
+        storage::clear(this.with(|native| native.service.clone()), key).await
     }
-}
-
-#[native_module("nsh-auth/native")]
-fn native(registry: &mut Registry) {
-    registry.class::<NativeAuth>();
 }

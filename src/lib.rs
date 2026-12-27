@@ -87,6 +87,11 @@ impl Writes {
     }
 }
 
+#[native_module("nsh-auth/native")]
+fn register_native(registry: &mut Registry) {
+    registry.class::<NativeAuth>();
+}
+
 pub struct Auth {
     pub session: Signal<Option<Session>>,
     pub user: Signal<Option<UserInfo>>,
