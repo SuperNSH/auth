@@ -1,5 +1,5 @@
 use crate::error::AuthError;
-use crate::session::Session;
+use crate::session::{Session, UserInfo};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -9,11 +9,20 @@ pub trait SessionStore: Send + Sync + 'static {
     fn save(&self, key: &str, session: &Session) -> Result<(), AuthError>;
     fn load(&self, key: &str) -> Result<Option<Session>, AuthError>;
     fn clear(&self, key: &str) -> Result<(), AuthError>;
+
+    fn save_user(&self, _key: &str, _user: Option<&UserInfo>) -> Result<(), AuthError> {
+        Ok(())
+    }
+
+    fn load_user(&self, _key: &str) -> Result<Option<UserInfo>, AuthError> {
+        Ok(None)
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct MemoryStore {
     sessions: Mutex<HashMap<String, Session>>,
+    users: Mutex<HashMap<String, UserInfo>>,
 }
 
 impl MemoryStore {
@@ -40,7 +49,20 @@ impl SessionStore for MemoryStore {
 
     fn clear(&self, key: &str) -> Result<(), AuthError> {
         lock(&self.sessions).remove(key);
+        lock(&self.users).remove(key);
         Ok(())
+    }
+
+    fn save_user(&self, key: &str, user: Option<&UserInfo>) -> Result<(), AuthError> {
+        match user {
+            Some(user) => lock(&self.users).insert(key.to_owned(), user.clone()),
+            None => lock(&self.users).remove(key),
+        };
+        Ok(())
+    }
+
+    fn load_user(&self, key: &str) -> Result<Option<UserInfo>, AuthError> {
+        Ok(lock(&self.users).get(key).cloned())
     }
 }
 
@@ -59,6 +81,18 @@ impl JsonFileStore {
 
     fn path(&self, key: &str) -> PathBuf {
         self.dir.join(format!("{key}.json"))
+    }
+
+    fn user_path(&self, key: &str) -> PathBuf {
+        self.dir.join(format!("{key}.user.json"))
+    }
+}
+
+fn remove(path: PathBuf) -> Result<(), AuthError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(AuthError::StoreError(e.to_string())),
     }
 }
 
@@ -83,9 +117,23 @@ impl SessionStore for JsonFileStore {
     }
 
     fn clear(&self, key: &str) -> Result<(), AuthError> {
-        match fs::remove_file(self.path(key)) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        remove(self.user_path(key))?;
+        remove(self.path(key))
+    }
+
+    fn save_user(&self, key: &str, user: Option<&UserInfo>) -> Result<(), AuthError> {
+        let Some(user) = user else {
+            return remove(self.user_path(key));
+        };
+        let json = serde_json::to_string(user)
+            .map_err(|e| AuthError::StoreError(format!("user serialization: {e}")))?;
+        write_owner_only(&self.user_path(key), json.as_bytes())
+    }
+
+    fn load_user(&self, key: &str) -> Result<Option<UserInfo>, AuthError> {
+        match fs::read(self.user_path(key)) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(AuthError::StoreError(e.to_string())),
         }
     }

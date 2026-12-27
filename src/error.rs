@@ -20,6 +20,8 @@ pub enum AuthError {
     StoreError(String),
     #[error("no launcher available to open the authorize URL")]
     NoLauncher,
+    #[error("the sign-in did not finish in time")]
+    Timeout,
     #[error("{0}")]
     Unknown(String),
 }
@@ -27,5 +29,22 @@ pub enum AuthError {
 impl AuthError {
     pub fn is_retryable(&self) -> bool {
         matches!(self, AuthError::Network(_) | AuthError::ServerError(_))
+    }
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            AuthError::AccessDenied => "access_denied",
+            AuthError::StateMismatch => "state_mismatch",
+            AuthError::NonceMismatch => "nonce_mismatch",
+            AuthError::ExpiredCode => "expired_code",
+            AuthError::InvalidGrant => "invalid_grant",
+            AuthError::Network(_) => "network",
+            AuthError::ServerError(_) => "server_error",
+            AuthError::BrokerError(_) => "broker_error",
+            AuthError::StoreError(_) => "store_error",
+            AuthError::NoLauncher => "no_launcher",
+            AuthError::Timeout => "timeout",
+            AuthError::Unknown(_) => "unknown",
+        }
     }
 }

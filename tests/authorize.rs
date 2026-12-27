@@ -198,7 +198,7 @@ fn moved_endpoints_match_the_documented_catalog() {
     assert_eq!(x.token_url, "https://api.x.com/2/oauth2/token");
     assert_eq!(
         x.userinfo_url.as_deref(),
-        Some("https://api.x.com/2/users/me")
+        Some("https://api.x.com/2/users/me?user.fields=profile_image_url")
     );
     assert_eq!(
         x.revoke_url.as_deref(),

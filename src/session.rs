@@ -30,6 +30,10 @@ impl std::fmt::Debug for Session {
 pub const EXPIRY_TOLERANCE_MS: i64 = 60_000;
 
 impl Session {
+    pub(crate) fn is_identity_only(&self) -> bool {
+        self.id_token.as_deref() == Some(self.access_token.as_str())
+    }
+
     pub fn expired(&self, now_ms: i64) -> bool {
         self.expires_at != 0 && now_ms.saturating_add(EXPIRY_TOLERANCE_MS) >= self.expires_at
     }
@@ -46,14 +50,21 @@ pub struct UserInfo {
 }
 
 impl UserInfo {
-    pub(crate) fn from_json(value: &serde_json::Value) -> Self {
+    pub(crate) fn from_json(value: &serde_json::Value, provider: ProviderId) -> Self {
         let data = value.get("data").unwrap_or(value);
+        let sub = str_or_number(data, &["sub", "id"]).unwrap_or_default();
+        let picture = match (provider, field(data, &["avatar"])) {
+            (ProviderId::Discord, Some(avatar)) => Some(format!(
+                "https://cdn.discordapp.com/avatars/{sub}/{avatar}.png"
+            )),
+            _ => picture_field(data),
+        };
         Self {
-            sub: str_or_number(data, &["sub", "id"]).unwrap_or_default(),
+            sub,
             name: field(data, &["name", "global_name", "username", "login"]),
             email: field(data, &["email"]),
             email_verified: bool_field(data, &["email_verified", "verified"]),
-            picture: picture_field(data),
+            picture,
             raw: value.clone(),
         }
     }
@@ -102,19 +113,28 @@ fn picture_field(data: &serde_json::Value) -> Option<String> {
                 .and_then(|u| u.as_str())
                 .map(str::to_owned),
         })
-        .or_else(|| {
-            data.get("avatar_url")
-                .and_then(|v| v.as_str())
-                .map(str::to_owned)
-        })
+        .or_else(|| field(data, &["avatar_url", "profile_image_url"]))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthStatus {
     Idle,
+    Authorizing,
     SigningIn,
     Refreshing,
     SignedIn,
     SignedOut,
+}
+
+impl AuthStatus {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Idle | Self::SignedOut => "idle",
+            Self::Authorizing => "authorizing",
+            Self::SigningIn => "exchanging",
+            Self::Refreshing => "refreshing",
+            Self::SignedIn => "authenticated",
+        }
+    }
 }

@@ -6,6 +6,7 @@ pub(crate) struct Callback {
     pub error: Option<String>,
     pub error_description: Option<String>,
     pub state: Option<String>,
+    pub user: Option<String>,
 }
 
 pub(crate) fn parse(url: &str) -> Result<Callback, AuthError> {
@@ -16,6 +17,7 @@ pub(crate) fn parse(url: &str) -> Result<Callback, AuthError> {
         error: None,
         error_description: None,
         state: None,
+        user: None,
     };
     for (key, value) in url.query_pairs() {
         match key.as_ref() {
@@ -23,6 +25,7 @@ pub(crate) fn parse(url: &str) -> Result<Callback, AuthError> {
             "error" => callback.error = Some(value.into_owned()),
             "error_description" => callback.error_description = Some(value.into_owned()),
             "state" => callback.state = Some(value.into_owned()),
+            "user" => callback.user = Some(value.into_owned()),
             _ => {}
         }
     }

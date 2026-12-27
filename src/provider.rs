@@ -12,11 +12,22 @@ pub enum ProviderId {
     Apple,
     Microsoft,
     X,
+    #[serde(alias = "oidc")]
     GenericOidc,
     Mock,
 }
 
+#[allow(non_upper_case_globals)]
 impl ProviderId {
+    pub const Oidc: ProviderId = ProviderId::GenericOidc;
+
+    pub(crate) fn storage_key(self) -> &'static str {
+        match self {
+            Self::GenericOidc => "generic_oidc",
+            other => other.as_str(),
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Google => "google",
@@ -26,7 +37,7 @@ impl ProviderId {
             Self::Apple => "apple",
             Self::Microsoft => "microsoft",
             Self::X => "x",
-            Self::GenericOidc => "generic_oidc",
+            Self::GenericOidc => "oidc",
             Self::Mock => "mock",
         }
     }
@@ -49,6 +60,12 @@ impl RedirectKind {
             .map_err(|e| AuthError::Unknown(format!("redirect_uri is not a URL: {e}")))?;
         let loopback = matches!(url.host(), Some(url::Host::Ipv4(a)) if a.is_loopback())
             || matches!(url.host(), Some(url::Host::Ipv6(a)) if a.is_loopback());
+        if cfg!(target_arch = "wasm32")
+            && url.scheme() == "http"
+            && matches!(url.host(), Some(url::Host::Domain("localhost")))
+        {
+            return Ok(Self::WebRedirect);
+        }
         match url.scheme() {
             "http" if loopback => Ok(Self::Loopback {
                 port: url.port_or_known_default().unwrap_or(80),
@@ -112,7 +129,7 @@ pub(crate) fn def(id: ProviderId) -> ProviderDef {
             use_pkce: true,
             use_nonce: true,
             confidential: false,
-            issuer: None,
+            issuer: Some("https://www.facebook.com"),
             authorize_extras: &[],
         },
         ProviderId::Discord => ProviderDef {
@@ -174,7 +191,7 @@ pub(crate) fn def(id: ProviderId) -> ProviderDef {
         ProviderId::X => ProviderDef {
             auth_url: "https://x.com/i/oauth2/authorize",
             token_url: "https://api.x.com/2/oauth2/token",
-            userinfo_url: Some("https://api.x.com/2/users/me"),
+            userinfo_url: Some("https://api.x.com/2/users/me?user.fields=profile_image_url"),
             revoke_url: Some("https://api.x.com/2/oauth2/revoke"),
             jwks_url: None,
             scopes: &["users.read", "tweet.read", "offline.access"],
@@ -202,6 +219,8 @@ pub(crate) fn def(id: ProviderId) -> ProviderDef {
     }
 }
 
+pub const DEFAULT_TIMEOUT_MS: u64 = 600_000;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AuthConfig {
     pub provider: ProviderId,
@@ -216,6 +235,16 @@ pub struct AuthConfig {
     pub broker_url: Option<String>,
     pub use_pkce: bool,
     pub use_nonce: bool,
+    #[serde(default)]
+    pub issuer: Option<String>,
+    #[serde(default)]
+    pub return_uri: Option<String>,
+    #[serde(default)]
+    pub native_audience: Option<String>,
+    #[serde(default)]
+    pub ephemeral: bool,
+    #[serde(default)]
+    pub timeout_ms: u64,
 }
 
 impl AuthConfig {
@@ -234,7 +263,16 @@ impl AuthConfig {
             broker_url: None,
             use_pkce: def.use_pkce,
             use_nonce: def.use_nonce,
+            issuer: def.issuer.map(str::to_owned),
+            return_uri: None,
+            native_audience: None,
+            ephemeral: false,
+            timeout_ms: 0,
         }
+    }
+
+    pub fn oidc(issuer: impl Into<String>) -> Self {
+        Self::for_provider(ProviderId::GenericOidc).issuer(issuer)
     }
 
     pub fn client_id(mut self, client_id: impl Into<String>) -> Self {
@@ -250,5 +288,46 @@ impl AuthConfig {
     pub fn scopes(mut self, scopes: impl Into<Vec<String>>) -> Self {
         self.scopes = scopes.into();
         self
+    }
+
+    pub fn issuer(mut self, issuer: impl Into<String>) -> Self {
+        self.issuer = Some(issuer.into());
+        self
+    }
+
+    pub fn return_uri(mut self, return_uri: impl Into<String>) -> Self {
+        self.return_uri = Some(return_uri.into());
+        self
+    }
+
+    pub fn broker_url(mut self, broker_url: impl Into<String>) -> Self {
+        self.broker_url = Some(broker_url.into());
+        self
+    }
+
+    pub fn native_audience(mut self, audience: impl Into<String>) -> Self {
+        self.native_audience = Some(audience.into());
+        self
+    }
+
+    pub fn ephemeral(mut self, ephemeral: bool) -> Self {
+        self.ephemeral = ephemeral;
+        self
+    }
+
+    pub fn timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.timeout_ms = timeout_ms;
+        self
+    }
+
+    pub(crate) fn timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(match self.timeout_ms {
+            0 => DEFAULT_TIMEOUT_MS,
+            ms => ms,
+        })
+    }
+
+    pub(crate) fn needs_discovery(&self) -> bool {
+        self.issuer.is_some() && (self.auth_url.is_empty() || self.token_url.is_empty())
     }
 }

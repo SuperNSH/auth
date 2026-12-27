@@ -11,15 +11,14 @@ keywords = ["nsh", "keyring", "oauth", "keychain", "secret-service"]
 
 [dependencies]
 nsh-auth = { path = "../..", version = "0.5.0" }
+
+[dev-dependencies]
 keyring-core = "1.0"
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(target_os = "macos")'.dev-dependencies]
 apple-native-keyring-store = { version = "1.0", default-features = false, features = ["keychain"] }
 
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-native-keyring-store = "1.1"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-zbus-secret-service-keyring-store = { version = "1.0.1", default-features = false, features = ["rt-async-io-crypto-rust"] }
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }
+zbus = "5"
