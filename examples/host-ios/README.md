@@ -3,7 +3,7 @@
 A UIKit app (`dev.nshauth.sandbox`) that embeds the demo (`examples/demo`)
 through `NshAppView` and serves its `auth.*` host calls:
 `ASWebAuthenticationSession` for `auth.authorize`, native SDK sign-ins for
-`auth.nativeSignIn`, Keychain for `auth.store.*`. The URL schemes
+`auth.nativeSignIn` and `auth.nativeSignOut`, Keychain for `auth.store.*`. The URL schemes
 `nsh.auth.sandbox`, the reversed Google client id
 (`com.googleusercontent.apps.nsh-auth-sandbox`) and `fb1234567890123456` are
 registered in `Info.plist`. Ad-hoc signing, no team, simulator only — but the

@@ -3,7 +3,7 @@
 `AuthHostModule.swift` implements the host-channel functions the `nsh-auth`
 TypeScript package calls through `host.call` (web-session authorize and
 secure storage), `NativeSignInModule.swift` adds the native SDK sign-ins
-(`auth.nativeSignIn`), and `AuthKeychain.swift` is the secure storage. The
+(`auth.nativeSignIn`, `auth.nativeSignOut`), and `AuthKeychain.swift` is the secure storage. The
 iOS host app in `examples/host-ios` registers both modules on an `NshAppView`
 before loading the bundle.
 
@@ -19,7 +19,8 @@ The app must declare the names in its `nsh.json`: `"capabilities": { "host":
 | Method | Request | Reply | Errors |
 |---|---|---|---|
 | `auth.authorize` | `{url, scheme}` | `{callbackUrl}` | rejected with `"cancelled"` when the user dismisses the session, otherwise the failure message; rejected up front when guided access is on (the session cannot return from it) |
-| `auth.nativeSignIn` | `{provider: "google"\|"apple"\|"facebook", nonce?: string}` | google: `{provider: "google", serverAuthCode}`; apple: `{provider: "apple", identityToken, authorizationCode, nonce}`; facebook: `{provider: "facebook", accessToken, expiresAt?}` | user cancel rejects with exactly `"cancelled"`; SDK failure rejects with the SDK's message |
+| `auth.nativeSignIn` | `{provider: "google"\|"apple"\|"facebook", nonce, scopes?: string[]}` | google: `{provider, idToken, nonce, scopes, serverAuthCode?}`; apple: `{provider, identityToken, authorizationCode, nonce, fullName?, email?}`; facebook: `{provider, scopes, accessToken, expiresAt?}` or `{provider, scopes, authenticationToken, nonce}` | user cancel rejects with exactly `"cancelled"`; SDK failure rejects with the SDK's message |
+| `auth.nativeSignOut` | `{provider}` | `{ok: true}` | unknown provider rejects |
 | `auth.store.save` | `{key, value}` | `{ok: true}` | non-empty-key validation, keychain OSStatus failures |
 | `auth.store.load` | `{key}` | `{value: string \| null}` | keychain failures reject with the OSStatus text; only `errSecItemNotFound` yields `{value: null}` |
 | `auth.store.clear` | `{key}` or `{}` | `{ok: true}` | missing `key` clears the whole service |
@@ -49,41 +50,49 @@ per-provider rules below are verified against the exact versions pinned in
 `examples/host-ios`'s `Package.resolved` (GoogleSignIn-iOS 10.1.0,
 facebook-ios-sdk v19.0.1); details in `docs/research/native-sdks.md`.
 
-- **google** — `GIDSignIn` with `GIDClientID` /
-  `GIDServerClientID` from the app's Info.plist
-  (`nsh-auth-sandbox.apps.googleusercontent.com` /
-  `nsh-auth-sandbox-web.apps.googleusercontent.com`). `serverAuthCode` comes
-  from `GIDSignInResult.serverAuthCode`, which exists only because a server
-  client id is configured; exchanging it is confidential-client work and
-  belongs to the token broker, never this app. The request nonce, if any, is
-  not forwarded (the Google SDK surface used here has no nonce parameter).
-  With the unregistered sandbox id the expected on-device outcome is Google's
-  own "Error 401: invalid_client" page on `accounts.google.com` — that is the
-  trigger-proof pass, not a bug.
+- **google** — `GIDSignIn` with `GIDClientID` from the app's Info.plist
+  (`nsh-auth-sandbox.apps.googleusercontent.com` in the sandbox). The call is
+  `signIn(withPresenting:hint:additionalScopes:nonce:completion:)`: the core's
+  nonce goes in as is and `scopes` become `additionalScopes`. The main result
+  is `result.user.idToken.tokenString`. `GIDServerClientID` is optional. When
+  it is set, the id token's `aud` is that server client id and
+  `serverAuthCode` is passed along; exchanging the code needs a client secret,
+  so it belongs to the token broker, never this app. Without it, `aud` is the
+  iOS client id. `scopes` in the reply are the granted scopes. With the
+  unregistered sandbox id the expected on-device outcome is Google's own
+  "Error 401: invalid_client" page on `accounts.google.com`.
 - **apple** — `ASAuthorizationController` +
   `ASAuthorizationAppleIDRequest` with `requestedScopes [.fullName, .email]`.
   The core sends the RAW `nonce`; the request carries SHA-256-hex(raw)
-  (CryptoKit) and the reply echoes the raw nonce — the opposite of Google's
-  verbatim rule, per Apple's documented pattern. `identityToken` /
-  `authorizationCode` are the `ASAuthorizationAppleIDCredential` fields;
-  exchanging the code needs an Apple client secret, so that leg is
-  broker-only and the session stands on the JWKS-verified id token. Requires
+  (CryptoKit) and the reply echoes the raw nonce, per Apple's documented
+  pattern. `identityToken` / `authorizationCode` are the
+  `ASAuthorizationAppleIDCredential` fields; exchanging the code needs an
+  Apple client secret, so that leg is broker-only. `fullName` and `email`
+  are included only when Apple returns them, which it may do only on the first
+  authorization. `scopes` from the request are ignored. Requires
   `com.apple.developer.applesignin` in the host app's entitlements
   (`examples/host-ios/NshAuthSandbox.entitlements`).
-- **facebook** — `LoginManager` with
-  `LoginConfiguration(permissions: ["public_profile", "email"],
-  tracking: .enabled, appSwitch: .disabled)` from `import FacebookLogin` (the
-  product re-exports the FBSDKLoginKit binary framework). Classic tracking
-  yields the opaque Graph API `AccessToken`; the SDK generates its own PKCE
-  verifier and nonce internally, so the core must not double-apply its own
-  PKCE on this leg. `expiresAt` is epoch milliseconds from
-  `AccessToken.expirationDate`, included only when present.
+- **facebook** — `LoginManager` with `appSwitch: .disabled` and the core's
+  nonce in `LoginConfiguration`. Permissions are `scopes` without `openid`,
+  or `["public_profile", "email"]`. Tracking is `.enabled` only when App
+  Tracking Transparency is authorised, otherwise `.limited`
+  ([Limited Login](https://developers.facebook.com/docs/facebook-login/limited-login/ios)).
+  With an `AccessToken` the reply carries `accessToken` and `expiresAt`.
+  Without one it carries `authenticationToken`
+  (`AuthenticationToken.current`), a JWT the core has to
+  [validate](https://developers.facebook.com/docs/facebook-login/limited-login/token/validating).
+  This module reads the ATT status and never asks for it. A host that wants the
+  classic token must ask itself and set `NSUserTrackingUsageDescription`; the
+  sandbox host does neither.
+- **sign-out** — `GIDSignIn.sharedInstance.signOut()` for google,
+  `LoginManager().logOut()` for facebook. Apple has nothing to sign out, so
+  the call just resolves.
 - User cancel maps to exactly `"cancelled"` on all three (Google
   `GIDSignInError.Code.canceled`, Apple `ASAuthorizationError.canceled`,
   Facebook `LoginResult.cancelled`); any other failure rejects with the SDK's
   own message text.
-- A second `auth.nativeSignIn` while one is in flight rejects the pending
-  reply with `"cancelled: superseded by a new nativeSignIn call"` (the core
+- For apple and facebook, a second `auth.nativeSignIn` while one is in flight
+  rejects the pending reply with `"cancelled: superseded by a new nativeSignIn call"` (the core
   classifies that prefix as cancel) — same settled-supersede as the Android
   module; a late callback of the superseded flow cannot settle twice or
   release its replacement.

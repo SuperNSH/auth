@@ -3,19 +3,22 @@ package dev.nshauth.sandbox.auth
 import android.app.Activity
 import android.content.Intent
 import android.util.Log
+import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CredentialManagerCallback
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetCredentialResponse
+import androidx.credentials.exceptions.ClearCredentialException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import com.facebook.AccessToken
 import com.facebook.CallbackManager
 import com.facebook.FacebookCallback
 import com.facebook.FacebookException
+import com.facebook.FacebookSdk
 import com.facebook.login.LoginManager
 import com.facebook.login.LoginResult
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 
 class NativeSignInModule(
@@ -26,12 +29,17 @@ class NativeSignInModule(
     private val callbackManager = CallbackManager.Factory.create()
     private var pending: ((Result<Map<String, Any>>) -> Unit)? = null
 
-    fun nativeSignIn(provider: String, nonce: String?, onComplete: (Result<Map<String, Any>>) -> Unit) {
+    fun nativeSignIn(
+        provider: String,
+        nonce: String?,
+        scopes: List<String>,
+        onComplete: (Result<Map<String, Any>>) -> Unit,
+    ) {
         pending?.invoke(Result.failure(CancelledException(CANCELLED_SUPERSEDED)))
         pending = onComplete
         when (provider) {
             GOOGLE -> googleSignIn(nonce)
-            FACEBOOK -> facebookSignIn()
+            FACEBOOK -> facebookSignIn(scopes)
             else -> {
                 pending = null
                 onComplete(
@@ -41,6 +49,42 @@ class NativeSignInModule(
                 )
             }
         }
+    }
+
+    fun nativeSignOut(provider: String, onComplete: (Result<Unit>) -> Unit) {
+        when (provider) {
+            GOOGLE -> clearCredentialState(onComplete)
+            FACEBOOK ->
+                onComplete(runCatching { if (FacebookSdk.isInitialized()) LoginManager.getInstance().logOut() })
+            APPLE -> onComplete(Result.success(Unit))
+            else ->
+                onComplete(
+                    Result.failure(
+                        IllegalArgumentException(
+                            "auth.nativeSignOut: unknown provider \"$provider\" (known: $GOOGLE, $FACEBOOK, $APPLE)",
+                        ),
+                    ),
+                )
+        }
+    }
+
+    private fun clearCredentialState(onComplete: (Result<Unit>) -> Unit) {
+        CredentialManager.create(activity)
+            .clearCredentialStateAsync(
+                ClearCredentialStateRequest(),
+                null,
+                Runnable::run,
+                object : CredentialManagerCallback<Void?, ClearCredentialException> {
+                    override fun onResult(result: Void?) {
+                        activity.runOnUiThread { onComplete(Result.success(Unit)) }
+                    }
+
+                    override fun onError(e: ClearCredentialException) {
+                        Log.w(TAG, "clearing the credential state failed: ${e.javaClass.simpleName}")
+                        activity.runOnUiThread { onComplete(Result.failure(e)) }
+                    }
+                },
+            )
     }
 
     private fun googleSignIn(nonce: String?) {
@@ -56,9 +100,7 @@ class NativeSignInModule(
             return
         }
         val option =
-            GetGoogleIdOption.Builder()
-                .setServerClientId(serverClientId)
-                .setFilterByAuthorizedAccounts(false)
+            GetSignInWithGoogleOption.Builder(serverClientId)
                 .apply { nonce?.let(::setNonce) }
                 .build()
         val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
@@ -85,6 +127,7 @@ class NativeSignInModule(
                         val out = LinkedHashMap<String, Any>()
                         out["provider"] = GOOGLE
                         out["idToken"] = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                        out["scopes"] = GOOGLE_ID_TOKEN_SCOPES
                         nonce?.let { out["nonce"] = it }
                         finish(Result.success(out))
                     }
@@ -101,7 +144,9 @@ class NativeSignInModule(
             )
     }
 
-    private fun facebookSignIn() {
+    private fun facebookSignIn(scopes: List<String>) {
+        val permissions =
+            scopes.filter { it.isNotEmpty() && it != OPENID }.ifEmpty { listOf(PUBLIC_PROFILE, EMAIL) }
         val manager = LoginManager.getInstance()
         manager.registerCallback(
             callbackManager,
@@ -114,6 +159,7 @@ class NativeSignInModule(
                                 "provider" to FACEBOOK,
                                 "accessToken" to token.token,
                                 "expiresAt" to token.expires.time,
+                                "scopes" to token.permissions.filterNotNull().sorted().ifEmpty { permissions },
                             ),
                         ),
                     )
@@ -128,7 +174,7 @@ class NativeSignInModule(
                 }
             },
         )
-        manager.logIn(activity, listOf(PUBLIC_PROFILE, EMAIL))
+        manager.logIn(activity, permissions)
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean =
@@ -155,7 +201,10 @@ class NativeSignInModule(
         private const val CANCELLED_SUPERSEDED = "cancelled: superseded by a new nativeSignIn call"
         private const val GOOGLE = "google"
         private const val FACEBOOK = "facebook"
+        private const val APPLE = "apple"
+        private const val OPENID = "openid"
         private const val PUBLIC_PROFILE = "public_profile"
         private const val EMAIL = "email"
+        private val GOOGLE_ID_TOKEN_SCOPES = listOf(OPENID, EMAIL, "profile")
     }
 }

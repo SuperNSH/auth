@@ -17,7 +17,8 @@
  * became android.util.Log; createSession takes the one authorize URI (upstream's
  * varargs + UriUtil.toCustomTabUriBundle built a bundle of alternates we do not
  * have) and the surface is narrowed to bind/createTabBuilder/dispose. As
- * upstream, dispose() is terminal: the latch is single-shot.
+ * upstream, dispose() is terminal. Unlike upstream, binding a different
+ * browser package releases the previous connection first.
  */
 package dev.nshauth.sandbox.auth
 
@@ -42,15 +43,23 @@ internal class CustomTabManager(context: Context) {
 
     private val client = AtomicReference<CustomTabsClient?>(null)
 
-    private val clientLatch = CountDownLatch(1)
+    @Volatile
+    private var clientLatch = CountDownLatch(1)
 
     private var connection: CustomTabsServiceConnection? = null
 
+    private var boundPackage: String? = null
+
+    private var disposed = false
+
     @Synchronized
     fun bind(browserPackage: String) {
-        if (connection != null) {
+        if (disposed || boundPackage == browserPackage) {
             return
         }
+        unbind()
+        val latch = CountDownLatch(1)
+        clientLatch = latch
 
         val newConnection = object : CustomTabsServiceConnection() {
             override fun onCustomTabsServiceConnected(
@@ -68,18 +77,21 @@ internal class CustomTabManager(context: Context) {
             }
 
             private fun setClient(value: CustomTabsClient?) {
-                client.set(value)
-                clientLatch.countDown()
+                if (clientLatch === latch) client.set(value)
+                latch.countDown()
             }
         }
         connection = newConnection
+        boundPackage = browserPackage
 
         val context = contextRef.get()
-        if (context == null ||
-            !CustomTabsClient.bindCustomTabsService(context, browserPackage, newConnection)
-        ) {
+        val bound = context != null &&
+            runCatching { CustomTabsClient.bindCustomTabsService(context, browserPackage, newConnection) }
+                .getOrDefault(false)
+        if (!bound) {
             Log.i(TAG, "Unable to bind custom tabs service")
-            clientLatch.countDown()
+            unbind()
+            latch.countDown()
         }
     }
 
@@ -88,11 +100,20 @@ internal class CustomTabManager(context: Context) {
 
     @Synchronized
     fun dispose() {
+        disposed = true
+        unbind()
+    }
+
+    private fun unbind() {
         val bound = connection ?: return
-        contextRef.get()?.unbindService(bound)
         connection = null
+        boundPackage = null
         client.set(null)
-        Log.d(TAG, "CustomTabsService is disconnected")
+        try {
+            contextRef.get()?.unbindService(bound)
+        } catch (e: IllegalArgumentException) {
+            Log.d(TAG, "CustomTabsService was not bound", e)
+        }
     }
 
     private fun createSession(possibleUri: Uri?): CustomTabsSession? {

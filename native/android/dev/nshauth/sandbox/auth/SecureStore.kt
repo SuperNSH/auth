@@ -102,16 +102,9 @@ internal class SecureStore(private val context: Context, private val file: File)
 
     private fun key(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = try {
-            keyStore.getKey(KEY_ALIAS, null)
-        } catch (e: Exception) {
-            null
-        }
+        val existing = keyStore.getKey(KEY_ALIAS, null)
         if (existing is SecretKey) return existing
-        try {
-            keyStore.deleteEntry(KEY_ALIAS)
-        } catch (e: Exception) {
-        }
+        check(!keyStore.containsAlias(KEY_ALIAS)) { "the keystore entry $KEY_ALIAS is not a readable secret key" }
         val strongBox = isStrongBoxAvailable()
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         return try {
