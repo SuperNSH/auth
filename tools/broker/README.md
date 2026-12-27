@@ -1,58 +1,138 @@
-# tools/broker — nsh-auth reference token broker
+# tools/broker: nsh-auth reference token broker
 
-A tiny server the **app owner** runs. Some providers need a client secret at
-the token endpoint even for public-client flows — GitHub's web flow is the
-canonical case (`client_id` + `client_secret` + `code`). The secret must never
-live inside an app bundle, so the app sends its authorization code here and the
-broker swaps it for tokens.
+A small server that the app owner runs. It holds the client secrets for GitHub,
+Apple and Google, so no secret ships inside an app. The Rust and TypeScript
+cores use the same contract.
 
-The broker has exactly one route and no storage. It holds the client secret in
-an environment variable and **refuses to start without it**. It binds
-`127.0.0.1` only and never contacts anything except the configured provider
-token endpoint. Its logs contain no tokens, no codes and no secrets — only
-`POST /token -> <status> <latency>` lines.
+The broker has no storage. It binds `127.0.0.1` only, so put it behind a
+reverse proxy with TLS for real use. Its logs hold only the method, route,
+status and time. They never hold tokens, codes or secrets.
 
 ## Run
 
 ```sh
-export GITHUB_CLIENT_SECRET=…   # required; the broker exits without it
+export GITHUB_CLIENT_ID=… GITHUB_CLIENT_SECRET=…
 node tools/broker/main.mjs --port 0
 ```
 
-```
-BROKER_URL=http://127.0.0.1:54123
-```
+The broker prints `BROKER_URL=http://127.0.0.1:<port>`. Without `--port` it
+uses port `8756`. `--port 0` picks a free port.
 
-| Env var | Default | Meaning |
-| --- | --- | --- |
-| `GITHUB_CLIENT_SECRET` | — (required) | the provider client secret; never logged, never written anywhere |
-| `BROKER_TOKEN_URL` | `http://127.0.0.1:8755/github/login/oauth/access_token` | provider token endpoint to forward to |
-| `BROKER_CLIENT_ID` | `nsh-auth-sandbox-client-id` | the client id sent alongside the secret |
+## Environment variables
 
-`--port 0` (or omitting `--port`) picks an ephemeral port; the default port is
-`8756`. From the Android emulator the broker is reachable as
-`http://10.0.2.2:<port>`.
+Set at least one provider. A half-configured provider stops the broker at start.
 
-## Endpoint
+| Variable | Meaning |
+| --- | --- |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub OAuth app |
+| `APPLE_TEAM_ID`, `APPLE_KEY_ID` | Apple developer team id and key id |
+| `APPLE_PRIVATE_KEY` | the `.p8` key as PEM text; `\n` escapes are accepted |
+| `APPLE_CLIENT_ID` | Services ID, for the web flow through the relay |
+| `APPLE_BUNDLE_ID` | client id for native iOS and macOS codes |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | a Google **web** client |
+| `APP_REDIRECT_URI` | where the callback relay sends the browser; the relay is off without it |
+| `BROKER_PUBLIC_URL` | the public base URL of the broker; when set, relayed exchanges must use its callback URL as `redirect_uri` |
+| `BROKER_RELAY_KEY` | 32 random bytes in base64; random per process when unset |
+| `BROKER_TOKEN_URL` | replaces GitHub's token endpoint, for the local mock |
+| `BROKER_GITHUB_API_URL` | replaces `https://api.github.com` |
+| `BROKER_CLIENT_ID` | old name for `GITHUB_CLIENT_ID`, still read |
 
-`POST /token` with a JSON body:
+Set `BROKER_RELAY_KEY` if you run more than one process, or if sign-ins must
+survive a restart.
+
+For the local mock (`tools/mock-oauth`), set `GITHUB_CLIENT_SECRET` to any
+fake value, `GITHUB_CLIENT_ID` to the sandbox id and
+`BROKER_TOKEN_URL=http://127.0.0.1:8755/github/login/oauth/access_token`.
+
+## POST /token
+
+The body is a JSON object, up to 64 KiB.
+
+| Field | Meaning |
+| --- | --- |
+| `provider` | `github`, `apple` or `google`; required |
+| `grant_type` | `authorization_code`, `refresh_token` or `revoke`; defaults from `code` or `refresh_token` |
+| `code`, `code_verifier`, `redirect_uri` | code exchange |
+| `refresh_token` | refresh |
+| `token`, `token_type_hint` | revoke |
+| `client_id`, `native` | Apple only: choose the bundle id over the Services ID |
+
+`codeVerifier`, `redirectUri` and `refreshToken` are accepted too. The broker
+always sends its own client ids to the providers.
+
+For Apple refresh and revoke, the broker uses the bundle id when `native` is
+`true`, when `client_id` equals `APPLE_BUNDLE_ID`, or when there is no Services
+ID. Otherwise it uses the Services ID.
+
+A success is status 200. Absent fields are left out. The camel case copies are
+for older TypeScript clients.
 
 ```json
-{ "code": "…", "code_verifier": "…", "redirect_uri": "nsh-auth-sandbox://callback" }
+{
+  "access_token": "…", "refresh_token": "…", "id_token": "…",
+  "expires_in": 3600, "scope": "…", "token_type": "Bearer",
+  "accessToken": "…", "refreshToken": "…", "idToken": "…", "expiresIn": 3600
+}
 ```
 
-- `code` is required; `code_verifier` and `redirect_uri` are forwarded when
-  present (PKCE still binds end to end, since the code was issued against the
-  challenge).
-- The broker forwards the fields plus `client_id` and `client_secret` as an
-  `application/x-www-form-urlencoded` request with `Accept: application/json`
-  (GitHub answers form-encoded without that header).
-- The provider's status code and body are returned verbatim — including
-  GitHub's quirk of reporting `bad_verification_code` in-band with HTTP 200.
+A failure has a non-2xx status and this body:
 
-Anything else answers `404`. Malformed requests answer `400 invalid_request`
-without contacting the provider. A provider that cannot be reached answers
-`502 provider_unavailable`.
+```json
+{ "error": "invalid_grant", "error_description": "…" }
+```
+
+- Provider error codes such as `invalid_grant` and `access_denied` pass through.
+- GitHub reports errors with status 200. The broker answers 400. It renames
+  `bad_verification_code` and `bad_refresh_token` to `invalid_grant`.
+- A provider 5xx, or an answer without an access token, is 502 `server_error`.
+- A provider that cannot be reached in 10 seconds is 502
+  `temporarily_unavailable`.
+
+## POST /revoke
+
+```json
+{ "provider": "apple", "token": "…", "token_type_hint": "refresh_token" }
+```
+
+Success is 200 with `{}`. `grant_type: "revoke"` on `/token` or on `/` does the
+same. `/` accepts everything `/token` does, for older Rust clients.
+
+GitHub has no call that revokes a refresh token. With
+`token_type_hint: "refresh_token"`, the broker first spends the refresh token,
+which ends the old pair. It then deletes the new access token and throws the new
+refresh token away. Without that hint, `token` must be an access token.
+
+## Callback relay
+
+`GET` and `POST` `/callback/apple` and `/callback/google`.
+
+Apple accepts only HTTPS return URLs and sends the result as a form `POST`. The
+relay receives it and answers `303` to `APP_REDIRECT_URI`. The target never
+comes from the request.
+
+1. The app makes a PKCE verifier. It sends
+   `state=<random>.<base64url(SHA-256(verifier))>` and
+   `redirect_uri=<BROKER_PUBLIC_URL>/callback/<provider>` to the provider. For
+   Google it also sends `code_challenge` with `code_challenge_method=S256`.
+2. The relay passes on `state`, `error`, `error_description` and Apple's `user`.
+   It replaces the provider's code with an encrypted `relay.…` code that lasts
+   300 seconds. A `state` without a challenge is refused.
+3. The app sends that code, the verifier and the same `redirect_uri` to
+   `/token`. The broker checks them, then exchanges the provider's code.
+
+This gives Apple's flow PKCE, which Apple does not have itself. Apple reports a
+cancelled sign-in as `error=user_cancelled_authorize`.
+
+A raw Apple code is accepted only with `native: true`.
+
+Register `<BROKER_PUBLIC_URL>/callback/apple` as a Return URL on the Services
+ID, and `<BROKER_PUBLIC_URL>/callback/google` as a redirect URI on the Google web
+client. GitHub does not use the relay.
+
+## Web apps
+
+The broker sends no CORS headers. A web app must reach it on its own origin,
+for example through a reverse proxy.
 
 ## Tests
 
@@ -60,8 +140,5 @@ without contacting the provider. A provider that cannot be reached answers
 cd tools/broker && bun test
 ```
 
-The suite spawns the mock (`tools/mock-oauth`) on an ephemeral port, points a
-real broker process at it, and runs the whole GitHub leg: authorize → broker
-exchange → the returned access token authenticates at the mock's user
-endpoint. It also proves the broker exits non-zero without
-`GITHUB_CLIENT_SECRET` and that logs never contain the secret or tokens.
+The tests use fake providers on `127.0.0.1` and the mock in
+`tools/mock-oauth`.

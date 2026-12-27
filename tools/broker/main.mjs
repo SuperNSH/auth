@@ -15,21 +15,50 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
   process.exit(1);
 }
 
-const secret = process.env.GITHUB_CLIENT_SECRET;
-if (!secret) {
-  console.error("broker: GITHUB_CLIENT_SECRET is not set. The broker holds the provider's client");
-  console.error("secret for confidential flows (GitHub needs it at the token endpoint) and refuses");
-  console.error("to start without it. Never inline it in code or ship it in an app bundle.");
+const env = process.env;
+const github =
+  env.GITHUB_CLIENT_ID || env.GITHUB_CLIENT_SECRET
+    ? { clientId: env.GITHUB_CLIENT_ID || env.BROKER_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET }
+    : undefined;
+const google =
+  env.GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_SECRET
+    ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
+    : undefined;
+const apple = [env.APPLE_TEAM_ID, env.APPLE_KEY_ID, env.APPLE_PRIVATE_KEY, env.APPLE_CLIENT_ID, env.APPLE_BUNDLE_ID].some(Boolean)
+  ? {
+      teamId: env.APPLE_TEAM_ID,
+      keyId: env.APPLE_KEY_ID,
+      privateKey: env.APPLE_PRIVATE_KEY,
+      clientId: env.APPLE_CLIENT_ID,
+      bundleId: env.APPLE_BUNDLE_ID,
+    }
+  : undefined;
+
+const endpoints = {};
+if (env.BROKER_TOKEN_URL) endpoints.githubToken = env.BROKER_TOKEN_URL;
+if (env.BROKER_GITHUB_API_URL) endpoints.githubApi = env.BROKER_GITHUB_API_URL;
+
+let broker;
+try {
+  broker = await startBroker({
+    port,
+    github,
+    google,
+    apple,
+    endpoints,
+    appRedirectUri: env.APP_REDIRECT_URI,
+    publicUrl: env.BROKER_PUBLIC_URL,
+    relayKey: env.BROKER_RELAY_KEY,
+  });
+} catch (error) {
+  console.error(error.message);
   process.exit(1);
 }
-
-const tokenUrl = process.env.BROKER_TOKEN_URL ?? "http://127.0.0.1:8755/github/login/oauth/access_token";
-const clientId = process.env.BROKER_CLIENT_ID ?? "nsh-auth-sandbox-client-id";
-
-const broker = await startBroker({ port, tokenUrl, clientId, clientSecret: secret });
 console.log(`BROKER_URL=${broker.url}`);
-console.log(`broker forwarding to ${tokenUrl} (client secret loaded from GITHUB_CLIENT_SECRET)`);
+console.log(`broker providers: ${broker.providers.join(", ")}`);
 
-const shutdown = () => { broker.close().then(() => process.exit(0)); };
+const shutdown = () => {
+  broker.close().then(() => process.exit(0));
+};
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
