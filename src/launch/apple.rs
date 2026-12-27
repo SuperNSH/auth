@@ -4,7 +4,9 @@ use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{
+    AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+};
 use objc2_authentication_services::{
     ASAuthorization, ASAuthorizationAppleIDCredential, ASAuthorizationAppleIDProvider,
     ASAuthorizationController, ASAuthorizationControllerDelegate,
@@ -180,8 +182,7 @@ fn credential_of(authorization: &ASAuthorization) -> Result<NativeCredential, Au
 
 fn apple_failure(error: &NSError) -> Result<Option<NativeCredential>, AuthError> {
     // SAFETY: the domain constant is an immutable framework string.
-    let apple =
-        unsafe { ASAuthorizationErrorDomain }.is_some_and(|domain| *error.domain() == *domain);
+    let apple = *error.domain() == *unsafe { ASAuthorizationErrorDomain };
     if apple && error.code() == ASAuthorizationError::Canceled.0 {
         return Err(AuthError::AccessDenied);
     }
@@ -243,8 +244,7 @@ fn web_result(callback: *mut NSURL, error: *mut NSError) -> Result<String, AuthE
         ));
     };
     // SAFETY: the domain constant is an immutable framework string.
-    let sheet = unsafe { ASWebAuthenticationSessionErrorDomain }
-        .is_some_and(|domain| *error.domain() == *domain);
+    let sheet = *error.domain() == *unsafe { ASWebAuthenticationSessionErrorDomain };
     if sheet && error.code() == ASWebAuthenticationSessionErrorCode::CanceledLogin.0 {
         Err(AuthError::AccessDenied)
     } else {
@@ -288,6 +288,8 @@ pub(crate) async fn web_session(
             forget(id);
         });
         let scheme = scheme.map(|s| NSString::from_str(&s));
+        // why: initWithURL:callback:completionHandler: needs iOS 17.4 and macOS 14.4.
+        #[allow(deprecated)]
         // SAFETY: the arguments are live, and the block is copied by the session.
         let session = unsafe {
             ASWebAuthenticationSession::initWithURL_callbackURLScheme_completionHandler(

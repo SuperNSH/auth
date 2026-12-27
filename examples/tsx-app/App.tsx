@@ -64,8 +64,8 @@ function fakePlatform(fake: FakeSheet): Platform {
   };
 }
 
-const fakeSheet = host.params.fakeSheet as FakeSheet | undefined;
-const overrides = (host.params.config ?? {}) as Partial<AuthConfig>;
+const fakeSheet = host.params.fakeSheet as unknown as FakeSheet | undefined;
+const overrides = (host.params.config ?? {}) as unknown as Partial<AuthConfig>;
 
 const auth = createAuth({
   clientId: "nsh-auth-sandbox.apps.googleusercontent.com",

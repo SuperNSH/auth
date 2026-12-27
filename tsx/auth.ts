@@ -509,13 +509,12 @@ export function createAuth(config: AuthConfig): Auth {
       throw failure;
     }
     waiting.consumed = true;
-    if (callback.error) {
-      fail(waiting, callbackError(callback.error, callback.errorDescription));
-      return;
-    }
-    if (!callback.code) {
-      fail(waiting, new AuthError("unknown", "the callback carries no code"));
-      return;
+    if (callback.error || !callback.code) {
+      const failure = callback.error
+        ? callbackError(callback.error, callback.errorDescription)
+        : new AuthError("unknown", "the callback carries no code");
+      fail(waiting, failure);
+      throw failure;
     }
     const epoch = generation;
     status.set("exchanging");
@@ -525,7 +524,9 @@ export function createAuth(config: AuthConfig): Auth {
       if (attempt === waiting) attempt = null;
       waiting.resolve();
     } catch (cause) {
-      fail(waiting, platformError(cause));
+      const failure = platformError(cause);
+      fail(waiting, failure);
+      throw failure;
     }
   }
 
