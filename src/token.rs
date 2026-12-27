@@ -259,8 +259,10 @@ fn parse_token_response(
             .and_then(Value::as_str)
             .unwrap_or_default();
         return Err(match (code, grant) {
-            (Some("invalid_grant"), Grant::Refresh) => AuthError::InvalidGrant,
-            (Some("invalid_grant"), Grant::Code) => AuthError::ExpiredCode,
+            (Some("invalid_grant"), Grant::Code) if description.contains("expired") => {
+                AuthError::ExpiredCode
+            }
+            (Some("invalid_grant"), _) => AuthError::InvalidGrant,
             (Some("access_denied"), _) => AuthError::AccessDenied,
             (Some(code), _) => failed(format!("{source} error {code}: {description}")),
             (None, _) if !reply.ok() => {

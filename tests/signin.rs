@@ -264,6 +264,28 @@ async fn resume_signs_out_when_the_refresh_token_is_revoked() {
 }
 
 #[tokio::test]
+async fn a_refused_code_is_invalid_grant_unless_it_expired() {
+    for (description, expected) in [
+        ("bad verification code", AuthError::InvalidGrant),
+        ("authorization code has expired", AuthError::ExpiredCode),
+    ] {
+        let setup = setup(plain);
+        let (_, state) = common::authorize_mock(&setup.auth);
+        setup.mock.set(
+            "/token",
+            400,
+            json!({"error": "invalid_grant", "error_description": description}).to_string(),
+        );
+        let error = setup
+            .auth
+            .complete(ProviderId::Mock, &common::callback("code-1", &state))
+            .await
+            .expect_err("refused");
+        assert_eq!(error, expected, "{description}");
+    }
+}
+
+#[tokio::test]
 async fn discovery_fills_the_endpoints_of_an_issuer() {
     let (setup, opened) = scripted(plain, &[Answer::Approve]);
     let base = setup.mock.base.clone();
