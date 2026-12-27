@@ -1,0 +1,19 @@
+{
+  "name": "nsh-auth e2e",
+  "id": "dev.supernsh.auth.e2e",
+  "version": "0.1.0",
+  "build": 1,
+  "entry": "App.tsx",
+  "schemes": ["nsh.auth.sandbox"],
+  "capabilities": {
+    "network": {
+      "hosts": ["127.0.0.1"]
+    },
+    "openUrl": {
+      "schemes": ["http", "https", "nsh.auth.sandbox"]
+    }
+  },
+  "dependencies": {
+    "nsh-auth": { "path": "../.." }
+  }
+}
