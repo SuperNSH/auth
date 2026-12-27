@@ -1,7 +1,9 @@
 import { Scroll, Text, View, host } from "nsh";
 import { PROVIDERS, type ProviderId } from "../providers";
 import { AuthErrorBanner } from "../components/auth-error-banner";
+import { ownClient } from "../auth";
 import { CallbackPasteBack } from "../components/callback-paste-back";
+import { ClientSettings } from "../components/client-settings";
 import { EmailForm } from "../components/email-form";
 import { ProviderButton } from "../components/provider-button";
 
@@ -28,6 +30,7 @@ export function SignInScreen(props: { busy: boolean; onStart: (provider: Provide
             )}
           </Each>
         </View>
+        <ClientSettings />
         <If when={!host.available()}>
           <CallbackPasteBack />
         </If>
@@ -41,7 +44,9 @@ function ScreenHeader() {
     <View class="gap-2 border-b border-border p-4">
       <Text class="text-xl font-semibold text-foreground">Sign in</Text>
       <Text class="text-sm text-muted-foreground">
-        Sandbox demo: fake client ids, local mock only. No real provider is signed in to.
+        {ownClient()
+          ? "Using your client ID: sign-in goes to the real provider."
+          : "Sandbox demo: fake client ids, local mock only. No real provider is signed in to."}
       </Text>
       <If when={!host.available()}>
         <Text class="text-sm text-muted-foreground">

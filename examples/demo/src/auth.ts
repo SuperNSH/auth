@@ -9,11 +9,24 @@ import {
 import { CLIENT_ID, MOCK_BASE_URL, MOCK_BASE_URL_STORAGE_KEY, REDIRECT_URI, SCOPES } from "./dev/fixtures";
 import type { ProviderId } from "./providers";
 
-export interface DemoAuthConfig {
-  mockBaseUrl: string;
+const CLIENT_STORAGE_KEY = "nsh-auth:demoClient";
+
+export interface DemoClient {
   clientId: string;
   redirectUri: string;
+}
+
+export interface DemoAuthConfig extends DemoClient {
+  mockBaseUrl: string;
   autoStart: ProviderId | null;
+}
+
+async function readSavedClient(): Promise<Partial<DemoClient>> {
+  try {
+    return JSON.parse((await Storage.getItem(CLIENT_STORAGE_KEY)) ?? "{}") as Partial<DemoClient>;
+  } catch {
+    return {};
+  }
 }
 
 function autoStartOf(autoStart: unknown, provider: unknown): ProviderId | null {
@@ -23,7 +36,7 @@ function autoStartOf(autoStart: unknown, provider: unknown): ProviderId | null {
 }
 
 async function readHostOverrides(): Promise<Partial<DemoAuthConfig>> {
-  const merged: Partial<DemoAuthConfig> = {};
+  const merged: Partial<DemoAuthConfig> = await readSavedClient();
   const persisted = await Storage.getItem(MOCK_BASE_URL_STORAGE_KEY);
   if (persisted) merged.mockBaseUrl = persisted;
   const raw = (host.params as Record<string, unknown>).auth;
@@ -31,6 +44,7 @@ async function readHostOverrides(): Promise<Partial<DemoAuthConfig>> {
   if (params) {
     if (typeof params.mockBaseUrl === "string" && params.mockBaseUrl) merged.mockBaseUrl = params.mockBaseUrl;
     if (typeof params.redirectUri === "string" && params.redirectUri) merged.redirectUri = params.redirectUri;
+    if (typeof params.clientId === "string" && params.clientId) merged.clientId = params.clientId;
     const start = autoStartOf(params.autoStart, params.provider);
     if (start) merged.autoStart = start;
   }
@@ -67,6 +81,29 @@ export const authConfig = (): DemoAuthConfig => {
   return current;
 };
 
+function build(current: DemoAuthConfig): Auth {
+  return createAuth({
+    clientId: current.clientId,
+    redirectUri: current.redirectUri,
+    mockBaseUrl: current.mockBaseUrl,
+  });
+}
+
+export function useClient(client: DemoClient): void {
+  const next: DemoAuthConfig = {
+    ...authConfig(),
+    clientId: client.clientId.trim() || CLIENT_ID,
+    redirectUri: client.redirectUri.trim() || REDIRECT_URI,
+    autoStart: null,
+  };
+  config.set(next);
+  instance.set(build(next));
+  const saved: DemoClient = { clientId: next.clientId, redirectUri: next.redirectUri };
+  void Storage.setItem(CLIENT_STORAGE_KEY, JSON.stringify(saved)).catch(() => {});
+}
+
+export const ownClient = (): boolean => authConfig().clientId !== CLIENT_ID;
+
 export async function initAuth(): Promise<void> {
   if (instance()) return;
   const overrides = await readHostOverrides();
@@ -76,13 +113,7 @@ export async function initAuth(): Promise<void> {
     redirectUri: overrides.redirectUri ?? REDIRECT_URI,
     autoStart: overrides.autoStart ?? null,
   });
-  instance.set(
-    createAuth({
-      clientId: authConfig().clientId,
-      redirectUri: authConfig().redirectUri,
-      mockBaseUrl: authConfig().mockBaseUrl,
-    }),
-  );
+  instance.set(build(authConfig()));
   void Storage.setItem(MOCK_BASE_URL_STORAGE_KEY, authConfig().mockBaseUrl).catch(() => {});
 }
 

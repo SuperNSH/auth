@@ -9,7 +9,25 @@
   "capabilities": {
     "statusBar": true,
     "network": {
-      "hosts": ["127.0.0.1", "localhost", "10.0.2.2"]
+      "hosts": [
+        "127.0.0.1",
+        "localhost",
+        "10.0.2.2",
+        "accounts.google.com",
+        "oauth2.googleapis.com",
+        "openidconnect.googleapis.com",
+        "www.googleapis.com",
+        "appleid.apple.com",
+        "github.com",
+        "api.github.com",
+        "discord.com",
+        "graph.facebook.com",
+        "www.facebook.com",
+        "limited.facebook.com",
+        "api.x.com",
+        "login.microsoftonline.com",
+        "graph.microsoft.com"
+      ]
     },
     "openUrl": {
       "schemes": ["http", "https"]

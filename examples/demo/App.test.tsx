@@ -400,6 +400,21 @@ test("host params and auth.config drive mockBaseUrl and autoStart", async () => 
   expect(app.storage()[MOCK_BASE_URL_STORAGE_KEY]).toBe(EMULATOR_MOCK);
 });
 
+test("your own client id signs in against the real provider", async () => {
+  scenario.reset();
+  const { app } = await openWithHost({}, { onAuthorize: (url) => url });
+  await app.waitFor("id:client-settings");
+  await app.press("id:client-settings");
+  await app.type("id:client-id", "own-client.apps.googleusercontent.com");
+  await app.press("id:use-client");
+  await app.press("role:button[Sign in with Google]");
+  await app.waitUntil(() => app.host.calls().some((entry) => entry.name === "auth.authorize" || entry.name === "auth.nativeSignIn"));
+  const call = app.host.calls().find((entry) => entry.name === "auth.authorize");
+  const url = new URL(((call?.data ?? {}) as { url?: string }).url ?? "https://missing.invalid/");
+  expect(url.origin).toBe("https://accounts.google.com");
+  expect(url.searchParams.get("client_id")).toBe("own-client.apps.googleusercontent.com");
+});
+
 async function signedInWithHost(keys: Keys, options?: { contact?: string }): Promise<App> {
   const { app } = await openWithHost(mockRoutes(keys), {
     onAuthorize: (url) => {
