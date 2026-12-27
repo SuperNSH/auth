@@ -577,6 +577,51 @@ test("a sign-out during an in-flight refresh does not resurrect the session", as
   await shot(app, "14-signout-during-refresh");
 });
 
+const FACEBOOK_EXCHANGE = "GET https://graph.facebook.com/v27.0/oauth/access_token?*";
+
+async function pasteFacebookCallback(app: App): Promise<void> {
+  await app.waitFor("id:sign-in-facebook");
+  await app.press("id:sign-in-facebook");
+  await app.waitUntil(() => app.openedUrls().length === 1);
+  const parts = authorizeParts(app.openedUrls()[0] ?? "");
+  await app.type("id:callback-url", `nsh.auth.sandbox://callback?code=secret-code&state=${parts.state}`);
+  await app.press("id:submit-callback");
+}
+
+test("a timed-out facebook exchange does not put the code or verifier into the error", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: { [FACEBOOK_EXCHANGE]: { body: {}, delay: 60_000 } },
+  });
+  await pasteFacebookCallback(app);
+  await app.waitUntil(() => app.requests().length === 1);
+  expect(app.requests()[0]!.url).toContain("code_verifier=");
+  await app.clock!.runFor(31_000);
+  await app.waitFor("text:error network");
+  expect(app.shows("text:secrets hidden")).toBe(true);
+});
+
+test("a failed facebook exchange does not put the code or verifier into the error", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: { [FACEBOOK_EXCHANGE]: (request: StubRequest) => ({ error: `error sending request for url (${request.url})` }) },
+  });
+  await pasteFacebookCallback(app);
+  await app.waitFor("text:error network");
+  expect(app.shows("text:secrets hidden")).toBe(true);
+});
+
+test("a callback that is not a URL is refused without repeating it", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", { clock: { time: 0 }, network: {} });
+  await app.waitFor("id:callback-url");
+  await app.type("id:callback-url", "https://[broken?code=secret-code");
+  await app.press("id:submit-callback");
+  await app.waitFor("text:redirect the callback is not a URL");
+});
+
 test("a sign-out during the code exchange does not resurrect the session", async () => {
   const keys = await rsaKeys();
   scenario.reset();

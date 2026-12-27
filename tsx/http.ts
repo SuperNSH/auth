@@ -9,13 +9,17 @@ export interface Reply {
   text: string;
 }
 
+export function redact(text: string): string {
+  return text.replace(/(https?:\/\/[^\s?#"'()<>]*)[?#][^\s"'()<>]*/g, "$1");
+}
+
 export async function request(url: string, init: RequestInit = {}, timeoutMs: number = REQUEST_TIMEOUT_MS): Promise<Reply> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
-      reject(new AuthError("network", `no answer from ${url} within ${timeoutMs} ms`));
+      reject(new AuthError("network", `no answer from ${redact(url)} within ${timeoutMs} ms`));
     }, timeoutMs);
   });
   const answered = (async (): Promise<Reply> => {
@@ -23,7 +27,7 @@ export async function request(url: string, init: RequestInit = {}, timeoutMs: nu
       const response = await fetch(url, { ...init, signal: controller.signal });
       return { url, status: response.status, ok: response.ok, text: response.status === 204 ? "" : await response.text() };
     } catch (error) {
-      throw new AuthError("network", `request failed: ${String(error)}`);
+      throw new AuthError("network", `request failed: ${redact(String(error))}`);
     }
   })();
   try {

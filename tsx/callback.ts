@@ -1,3 +1,5 @@
+import { AuthError } from "./errors";
+
 export interface CallbackResult {
   code: string | null;
   state: string | null;
@@ -8,7 +10,12 @@ export interface CallbackResult {
 
 export function parseCallback(url: string): CallbackResult {
   const result: CallbackResult = { code: null, state: null, error: null, errorDescription: null };
-  const parsed = new URL(url);
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new AuthError("unknown", "the callback is not a URL");
+  }
   collect(result, parsed.searchParams);
   if (!result.code && !result.error && parsed.hash.length > 1) {
     collect(result, new URLSearchParams(parsed.hash.slice(1)));

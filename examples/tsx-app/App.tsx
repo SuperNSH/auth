@@ -101,10 +101,13 @@ if (Array.isArray(autoSignIn)) {
   });
 }
 
+const redirectFailure = signal("");
+
 async function submitCallback(): Promise<void> {
   try {
     await auth.handleRedirect(callbackDraft());
-  } catch {
+  } catch (cause) {
+    redirectFailure.set(cause instanceof Error ? cause.message : String(cause));
   }
   callbackDraft.set("");
 }
@@ -149,11 +152,17 @@ function App() {
       <Text testID="sheets" class="text-muted-foreground">{`sheets ${sheetOpens()}`}</Text>
       <If when={auth.error()}>
         {(failure) => (
-          <Text testID="error" role="alert" class="text-destructive">
-            {`error ${failure().code}`}
-          </Text>
+          <View>
+            <Text testID="error" role="alert" class="text-destructive">
+              {`error ${failure().code}`}
+            </Text>
+            <Text testID="error-secrets" class="text-muted-foreground">
+              {`secrets ${/[?&](code|code_verifier)=/.test(failure().message) ? "shown" : "hidden"}`}
+            </Text>
+          </View>
         )}
       </If>
+      <Text testID="redirect-failure" class="text-muted-foreground">{`redirect ${redirectFailure()}`}</Text>
       <If
         when={auth.session()}
         else={
