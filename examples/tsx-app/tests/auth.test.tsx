@@ -577,6 +577,24 @@ test("a sign-out during an in-flight refresh does not resurrect the session", as
   await shot(app, "14-signout-during-refresh");
 });
 
+test("a sign-in started during a refresh keeps the rotated refresh token", async () => {
+  const keys = await rsaKeys();
+  const app = await signedInWithMock(keys);
+  scenario.refreshDelay = 5000;
+  await app.press("id:refresh");
+  await app.waitFor("text:status refreshing");
+  await app.press("id:sign-in-twice");
+  await app.waitFor("text:status authorizing");
+  await app.clock!.runFor(6000);
+  expect(app.shows("text:status authorizing")).toBe(true);
+  await app.press("id:cancel");
+  await app.waitFor("text:status authenticated");
+  scenario.refreshDelay = 0;
+  await app.press("id:refresh");
+  await app.waitUntil(() => tokenRequests(app, "refresh_token").length === 2);
+  expect(tokenRequests(app, "refresh_token")[1]!.body).toContain("refresh_token=rotated-refresh");
+});
+
 const FACEBOOK_EXCHANGE = "GET https://graph.facebook.com/v27.0/oauth/access_token?*";
 
 async function pasteFacebookCallback(app: App): Promise<void> {

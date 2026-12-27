@@ -89,6 +89,7 @@ export function createAuth(config: AuthConfig): Auth {
   let refreshing: Promise<void> | null = null;
   let generation = 0;
   let sessionGeneration = 0;
+  let signOuts = 0;
   let discovered: Promise<ProviderConfig> | null = null;
 
   void (async () => {
@@ -389,6 +390,7 @@ export function createAuth(config: AuthConfig): Auth {
       info.email ??= known.email;
     }
     const stored: StoredSession = { ...next, user: info };
+    sessionGeneration += 1;
     await store.save(stored);
     if (generation !== epoch) {
       try {
@@ -397,7 +399,6 @@ export function createAuth(config: AuthConfig): Auth {
       }
       throw superseded();
     }
-    sessionGeneration += 1;
     session.set(next);
     user.set(info);
     status.set("authenticated");
@@ -676,7 +677,9 @@ export function createAuth(config: AuthConfig): Auth {
   }
 
   async function doRefresh(): Promise<void> {
-    const epoch = generation;
+    const attempts = generation;
+    const epoch = sessionGeneration;
+    const signedOut = signOuts;
     const current = session();
     if (!current?.refreshToken) {
       const authError = new AuthError("invalid_grant", "no refresh token to refresh with");
@@ -698,7 +701,7 @@ export function createAuth(config: AuthConfig): Auth {
         nowMs: () => clock.nowMs(),
         fallbackScope: current.scope,
       });
-      if (generation !== epoch) throw superseded();
+      if (sessionGeneration !== epoch) throw superseded();
       const next: Session = {
         ...current,
         accessToken: response.accessToken,
@@ -709,18 +712,20 @@ export function createAuth(config: AuthConfig): Auth {
       };
       const stored: StoredSession = { ...next, user: user() ?? undefined };
       await store.save(stored);
-      if (generation !== epoch) {
-        try {
-          await store.clear();
-        } catch {
+      if (sessionGeneration !== epoch) {
+        if (signOuts !== signedOut) {
+          try {
+            await store.clear();
+          } catch {
+          }
         }
         throw superseded();
       }
       session.set(next);
-      status.set("authenticated");
+      if (!attempt && status() === "refreshing") status.set("authenticated");
     } catch (cause) {
       const authError = platformError(cause);
-      if (generation !== epoch) throw authError;
+      if (generation !== attempts || sessionGeneration !== epoch) throw authError;
       status.set("error");
       error.set(authError);
       if (authError.code === "invalid_grant") {
@@ -759,6 +764,7 @@ export function createAuth(config: AuthConfig): Auth {
   async function signOut(): Promise<void> {
     generation += 1;
     sessionGeneration += 1;
+    signOuts += 1;
     const epoch = generation;
     const current = session();
     const waiting = attempt;
