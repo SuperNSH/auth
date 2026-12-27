@@ -322,7 +322,10 @@ impl Auth {
         let previous = self.attempt.with(Option::take);
         let before = match &previous {
             Some(previous) => previous.before,
-            None => self.status.get_untracked(),
+            None => match self.status.get_untracked() {
+                AuthStatus::Refreshing => AuthStatus::SignedIn,
+                status => status,
+            },
         };
         let attempt = Attempt {
             id,
@@ -468,7 +471,7 @@ impl Auth {
             refresh_token: None,
             id_token: Some(credential.id_token),
             expires_at,
-            scope: config.scopes.join(def(provider).scope_separator),
+            scope: def(provider).scopes.join(def(provider).scope_separator),
         };
         self.adopt(generation, session, Some(user)).await.map(Some)
     }

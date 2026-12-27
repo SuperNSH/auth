@@ -19,7 +19,11 @@ adb shell am set-debug-app --persistent com.android.chrome || true
 adb install -r "$apk"
 
 read_log() { adb logcat -d -s nsh > "$LOG"; }
-dump_log() { adb logcat -d | tail -n 300; }
+dump_log() {
+  adb logcat -d | tail -n 300
+  echo "--- app log"
+  adb logcat -d -s nsh chromium cr_CustomTab | tail -n 80
+}
 start_app() {
   adb logcat -c
   adb shell monkey -p $package -c android.intent.category.LAUNCHER 1 > /dev/null

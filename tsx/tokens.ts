@@ -159,7 +159,10 @@ function fromBroker(reply: Reply, grant: Grant, nowMs: () => number, fallbackSco
   if (reply.status >= 500) throw new AuthError("server_error", `broker returned status ${reply.status}`);
   const body = parseObject(reply.text);
   if (!body) throw new AuthError("broker_error", `broker returned status ${reply.status} and no JSON`);
-  if (!reply.ok) throw tokenError(body, grant, "broker_error", reply.status);
+  if (!reply.ok) {
+    const { code } = tokenError(body, grant, "broker_error", reply.status);
+    throw new AuthError(code, `broker returned status ${reply.status}`);
+  }
   if (typeof body.accessToken !== "string") {
     throw new AuthError("broker_error", "the broker response has no accessToken");
   }

@@ -157,7 +157,7 @@ export function createAuth(config: AuthConfig): Auth {
 
   function start(run: (current: Attempt) => Promise<void>): Promise<void> {
     const previous = attempt;
-    const restoreStatus = previous ? previous.restoreStatus : status();
+    const restoreStatus = previous ? previous.restoreStatus : status() === "refreshing" ? "authenticated" : status();
     const restoreError = previous ? previous.restoreError : error();
     generation += 1;
     let current!: Attempt;

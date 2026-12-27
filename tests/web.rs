@@ -62,6 +62,14 @@ impl Http for Canned {
     ) -> BoxFuture<'a, Result<HttpReply, AuthError>> {
         answer("{}")
     }
+
+    fn delete<'a>(
+        &'a self,
+        _url: &'a str,
+        _bearer: &'a str,
+    ) -> BoxFuture<'a, Result<HttpReply, AuthError>> {
+        answer("{}")
+    }
 }
 
 struct Returning;

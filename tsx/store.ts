@@ -3,6 +3,8 @@ import type { Platform } from "./platform";
 import type { Session, SessionStore } from "./types";
 
 export class NativeStore implements SessionStore {
+  private last: Promise<unknown> = Promise.resolve();
+
   constructor(
     private readonly platform: Platform,
     private readonly key: string,
@@ -26,12 +28,12 @@ export class NativeStore implements SessionStore {
     await this.attempt("clear", () => this.platform.storeClear(this.key));
   }
 
-  private async attempt<T>(what: string, work: () => Promise<T>): Promise<T> {
-    try {
-      return await work();
-    } catch (error) {
+  private attempt<T>(what: string, work: () => Promise<T>): Promise<T> {
+    const done = this.last.then(work).catch((error: unknown) => {
       throw new AuthError("store_error", `the secure store could not ${what}: ${String(error)}`);
-    }
+    });
+    this.last = done.catch(() => {});
+    return done;
   }
 }
 

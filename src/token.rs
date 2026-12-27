@@ -264,11 +264,9 @@ fn parse_token_response(
             }
             (Some("invalid_grant"), _) => AuthError::InvalidGrant,
             (Some("access_denied"), _) => AuthError::AccessDenied,
-            (Some(code), _) => failed(format!("{source} error {code}: {description}")),
-            (None, _) if !reply.ok() => {
-                failed(format!("{source} returned status {}", reply.status))
-            }
-            (None, _) => failed("token response has no access_token".to_owned()),
+            (Some(code), _) if !broker => failed(format!("{source} error {code}: {description}")),
+            _ if !reply.ok() => failed(format!("{source} returned status {}", reply.status)),
+            _ => failed("token response has no access_token".to_owned()),
         });
     }
     Ok(TokenResponse {

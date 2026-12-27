@@ -119,7 +119,7 @@ fn state_of(link: &str) -> Option<String> {
         .map(|(_, v)| v.into_owned())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(crate) async fn open_browser(url: &str) -> Result<(), AuthError> {
     if nsh_core::prelude::open_url(url).await {
         Ok(())

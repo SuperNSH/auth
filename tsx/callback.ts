@@ -3,11 +3,11 @@ export interface CallbackResult {
   state: string | null;
   error: string | null;
   errorDescription: string | null;
-  user: string | null;
+  user?: string;
 }
 
 export function parseCallback(url: string): CallbackResult {
-  const result: CallbackResult = { code: null, state: null, error: null, errorDescription: null, user: null };
+  const result: CallbackResult = { code: null, state: null, error: null, errorDescription: null };
   const parsed = new URL(url);
   collect(result, parsed.searchParams);
   if (!result.code && !result.error && parsed.hash.length > 1) {
@@ -21,5 +21,6 @@ function collect(result: CallbackResult, params: URLSearchParams): void {
   result.state ??= params.get("state");
   result.error ??= params.get("error");
   result.errorDescription ??= params.get("error_description");
-  result.user ??= params.get("user");
+  const user = params.get("user");
+  if (user !== null) result.user ??= user;
 }

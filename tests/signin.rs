@@ -135,6 +135,23 @@ async fn cancel_ends_sign_in_with_access_denied_and_no_error_state() {
 }
 
 #[tokio::test]
+async fn cancel_after_a_refresh_does_not_leave_the_status_refreshing() {
+    let (setup, _) = scripted(plain, &[Answer::Approve, Answer::Hang]);
+    setup.auth.sign_in(ProviderId::Mock).await.expect("sign in");
+    let (refreshed, cancelled) = tokio::join!(
+        async {
+            let refreshed = setup.auth.refresh().await;
+            setup.auth.cancel();
+            refreshed
+        },
+        setup.auth.sign_in(ProviderId::Mock)
+    );
+    refreshed.expect("the refresh finishes");
+    assert_eq!(cancelled, Err(AuthError::AccessDenied));
+    assert_eq!(setup.auth.status_code(), "authenticated");
+}
+
+#[tokio::test]
 async fn a_denied_consent_is_an_error_and_keeps_the_session() {
     let (setup, _) = scripted(plain, &[Answer::Approve, Answer::Deny]);
     setup.auth.sign_in(ProviderId::Mock).await.expect("sign in");
