@@ -4,6 +4,7 @@ use nsh_auth::{
     Auth, AuthConfig, AuthError, BoxFuture, Http, HttpReply, LaunchFuture, Launcher, MemoryStore,
     PendingRedirect, PlatformLauncher, ProviderId, SystemClock,
 };
+use nsh_core::element::reactive::{Entered, Runtime};
 use std::rc::Rc;
 use std::sync::Arc;
 use wasm_bindgen_futures::JsFuture;
@@ -122,25 +123,31 @@ fn config() -> AuthConfig {
     config
 }
 
-fn auth() -> Auth {
-    Auth::new(
-        config(),
-        Arc::new(MemoryStore::new()),
-        Arc::new(SystemClock),
-        Arc::new(Canned),
-    )
+fn auth() -> (Auth, Entered) {
+    let runtime: &'static Runtime = Box::leak(Box::default());
+    let entered = runtime.enter();
+    let (_owner, auth) = nsh_core::element::create_root(|| {
+        Auth::new(
+            config(),
+            Arc::new(MemoryStore::new()),
+            Arc::new(SystemClock),
+            Arc::new(Canned),
+        )
+    });
+    (auth, entered)
 }
 
 #[wasm_bindgen_test]
 fn the_clock_and_the_authorize_request_work_in_a_browser() {
-    let auth = auth();
+    let (auth, _entered) = auth();
     let request = auth.authorize_request(ProviderId::Mock).expect("authorize");
     assert!(request.url.contains("code_challenge="));
 }
 
 #[wasm_bindgen_test]
 async fn a_popup_sign_in_completes_from_the_redirect_page() {
-    let auth = auth().with_launcher(Arc::new(Returning));
+    let (auth, _entered) = auth();
+    let auth = auth.with_launcher(Arc::new(Returning));
     let session = auth.sign_in(ProviderId::Mock).await.expect("sign in");
     assert_eq!(session.access_token, "web-access");
     assert!(session.expires_at > 1_767_000_000_000);
