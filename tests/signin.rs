@@ -135,7 +135,7 @@ async fn cancel_ends_sign_in_with_access_denied_and_no_error_state() {
 }
 
 #[tokio::test]
-async fn a_denied_consent_restores_the_previous_status() {
+async fn a_denied_consent_is_an_error_and_keeps_the_session() {
     let (setup, _) = scripted(plain, &[Answer::Approve, Answer::Deny]);
     setup.auth.sign_in(ProviderId::Mock).await.expect("sign in");
     let error = setup
@@ -144,7 +144,8 @@ async fn a_denied_consent_restores_the_previous_status() {
         .await
         .expect_err("denied");
     assert_eq!(error, AuthError::AccessDenied);
-    assert_eq!(setup.auth.status_code(), "authenticated");
+    assert_eq!(setup.auth.status_code(), "error");
+    assert!(setup.auth.session.get().is_some());
 }
 
 #[tokio::test]

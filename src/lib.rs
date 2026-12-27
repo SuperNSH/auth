@@ -555,7 +555,7 @@ impl Auth {
             return Err(AuthError::StateMismatch);
         };
         if let Some(error) = callback.error {
-            return Err(match error.as_str() {
+            let failure = match error.as_str() {
                 "access_denied" | "user_cancelled_authorize" => AuthError::AccessDenied,
                 "expired_token" | "expired_code" | "authorization_expired" => {
                     AuthError::ExpiredCode
@@ -564,7 +564,9 @@ impl Auth {
                     "{other}: {}",
                     callback.error_description.unwrap_or_default()
                 )),
-            });
+            };
+            self.error.set(Some(failure.clone()));
+            return Err(failure);
         }
         let Some(code) = callback.code else {
             return Err(AuthError::Unknown(
