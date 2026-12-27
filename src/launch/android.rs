@@ -1,4 +1,4 @@
-use super::{NativeCredential, matching_link, wait};
+use super::{NativeCredential, Tab, matching_link, redirect_or_closed_tab, wait};
 use crate::error::AuthError;
 use nsh::jni::JNIEnv;
 use nsh::jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
@@ -23,12 +23,6 @@ type Started = Pin<
             + 'static,
     >,
 >;
-
-pub(crate) enum Tab {
-    Callback(String),
-    Closed,
-    Unanswered,
-}
 
 fn jni(error: impl std::fmt::Display) -> AuthError {
     AuthError::Unknown(format!("android: {error}"))
@@ -218,17 +212,8 @@ pub(crate) async fn scheme_redirect(
     ephemeral: bool,
 ) -> Result<String, AuthError> {
     let link = matching_link(scheme.clone(), state);
-    let tab = async {
-        match custom_tab(&url, Some(&scheme), ephemeral).await? {
-            Tab::Callback(url) => Ok(url),
-            Tab::Unanswered => std::future::pending().await,
-            Tab::Closed => {
-                wait::sleep(Duration::from_millis(1500)).await;
-                Err(AuthError::AccessDenied)
-            }
-        }
-    };
-    wait::race(link, tab).await
+    let tab = custom_tab(&url, Some(&scheme), ephemeral);
+    redirect_or_closed_tab(link, tab, Duration::from_millis(1500)).await
 }
 
 fn load_class<'local>(

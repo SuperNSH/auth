@@ -12,6 +12,32 @@ use crate::error::AuthError;
 use crate::provider::{ProviderId, RedirectKind};
 pub use wait::LocalFuture as LaunchFuture;
 
+#[cfg(any(target_os = "android", test))]
+pub(crate) enum Tab {
+    Callback(String),
+    Closed,
+    Unanswered,
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) async fn redirect_or_closed_tab(
+    redirect: impl std::future::Future<Output = Result<String, AuthError>>,
+    tab: impl std::future::Future<Output = Result<Tab, AuthError>>,
+    closed_grace: std::time::Duration,
+) -> Result<String, AuthError> {
+    let tab = async {
+        match tab.await? {
+            Tab::Callback(url) => Ok(url),
+            Tab::Unanswered => std::future::pending().await,
+            Tab::Closed => {
+                wait::sleep(closed_grace).await;
+                Err(AuthError::AccessDenied)
+            }
+        }
+    };
+    wait::race(redirect, tab).await
+}
+
 pub trait Launcher: Send + Sync + 'static {
     fn prepare(
         &self,
@@ -176,13 +202,8 @@ impl PendingRedirect for LoopbackRedirect {
             }
             #[cfg(target_os = "android")]
             {
-                let _ = self.ephemeral;
-                let tab = async {
-                    android::custom_tab(&url, None, self.ephemeral).await?;
-                    wait::sleep(std::time::Duration::from_secs(3)).await;
-                    Err(AuthError::AccessDenied)
-                };
-                wait::race(received, tab).await
+                let tab = android::custom_tab(&url, None, self.ephemeral);
+                redirect_or_closed_tab(received, tab, std::time::Duration::from_secs(3)).await
             }
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             {
@@ -260,6 +281,37 @@ impl PendingRedirect for SchemeRedirect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::time::Duration;
+
+    async fn redirect_after(millis: u64) -> Result<String, AuthError> {
+        wait::sleep(Duration::from_millis(millis)).await;
+        Ok("redirect".to_owned())
+    }
+
+    #[tokio::test]
+    async fn a_tab_android_gave_no_answer_for_keeps_waiting_for_the_redirect() {
+        let tab = async { Ok(Tab::Unanswered) };
+        let grace = Duration::from_millis(10);
+        let result = redirect_or_closed_tab(redirect_after(150), tab, grace).await;
+        assert_eq!(result.as_deref(), Ok("redirect"));
+    }
+
+    #[tokio::test]
+    async fn a_closed_tab_is_a_denial_after_the_grace() {
+        let tab = async { Ok(Tab::Closed) };
+        let grace = Duration::from_millis(10);
+        let result = redirect_or_closed_tab(redirect_after(2_000), tab, grace).await;
+        assert_eq!(result, Err(AuthError::AccessDenied));
+    }
+
+    #[tokio::test]
+    async fn a_tab_that_returns_the_redirect_ends_the_wait() {
+        let tab = async { Ok(Tab::Callback("from the tab".to_owned())) };
+        let grace = Duration::from_millis(10);
+        let result = redirect_or_closed_tab(redirect_after(2_000), tab, grace).await;
+        assert_eq!(result.as_deref(), Ok("from the tab"));
+    }
 
     #[test]
     fn a_link_state_is_read_from_the_query_or_the_fragment() {
