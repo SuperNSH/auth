@@ -8,6 +8,8 @@ import { discoverOidc } from "../../../tsx/discovery";
 import { request } from "../../../tsx/http";
 import { codeChallengeS256, createCodeVerifier, createNonce, createState, sha256Hex } from "../../../tsx/pkce";
 import { providerConfig } from "../../../tsx/providers";
+import type { Platform } from "../../../tsx/platform";
+import { NativeStore } from "../../../tsx/store";
 import { sessionExpired, type Session } from "../../../tsx/types";
 import { exchangeCode, refreshTokens, revokeToken } from "../../../tsx/tokens";
 import { fetchPrimaryEmail, fetchUserInfo, mapUserInfo } from "../../../tsx/userinfo";
@@ -719,4 +721,20 @@ describe("limits and revocation", () => {
       },
     );
   });
+});
+
+test("the secure store finishes a save before the clear that follows it", async () => {
+  const finished: string[] = [];
+  const platform = {
+    storeSave: async () => {
+      await new Promise((done) => setTimeout(done, 20));
+      finished.push("save");
+    },
+    storeClear: async () => {
+      finished.push("clear");
+    },
+  } as unknown as Platform;
+  const store = new NativeStore(platform, "nsh-auth:session");
+  await Promise.all([store.save({} as Session), store.clear()]);
+  expect(finished).toEqual(["save", "clear"]);
 });
