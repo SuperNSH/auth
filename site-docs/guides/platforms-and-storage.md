@@ -1,23 +1,34 @@
 ---
 title: Platforms & Keyring Storage
-summary: Native browser launchers, encrypted OS keyring storage, and session restoration across all 6 targets.
+summary: How sign-in opens the browser and where sessions are stored.
 ---
 
-## Platform Launchers
+## Opening the Browser
 
-`nsh-auth` delegates interactive sign-in to the OS system browser rather than embedded webviews:
+Sign-in never uses an embedded webview.
 
-- **iOS & macOS**: `ASWebAuthenticationSession`
-- **Android**: Chrome Custom Tabs with verified App Links or custom scheme callback
-- **Windows & Linux**: default system browser + ephemeral loopback listener
-- **Web**: standard redirect flow handled by `auth.handleRedirect(url)`
+The TSX package opens the browser itself. When a native host embeds the app, the host runs the flow, for example with `ASWebAuthenticationSession` on iOS and macOS or Custom Tabs on Android. Without a host it calls `openUrl`.
 
-## Session Persistence
+The Rust crate builds the authorize URL and runs the token exchange. Your app or host opens the URL and catches the redirect.
 
-Implement `SessionStore` or pick one of the built-in adapters:
+On the web, the page at your redirect URI has to pass the URL back to the app, which calls `auth.handleRedirect(url)`.
 
-- **`nsh-auth-keyring`**: stores encrypted tokens in macOS Keychain, Windows Credential Manager, or Linux Secret Service.
-- **`JsonFileStore`**: local file storage for development tools and CLI apps.
-- **`MemoryStore`**: ephemeral store for tests and web sessions.
+## Session Storage
 
-`Session` redacts tokens in `Debug` output and uses `EXPIRY_TOLERANCE_MS = 60_000` so `auth.refresh()` runs 60 seconds before expiry.
+In TSX, the `storage` option of `createAuth` picks the store:
+
+- `"auto"` (default): the host's store when a host is present, otherwise memory.
+- `"host"`: always the host's store.
+- `"memory"`: lost when the app closes.
+
+In Rust, pass any `SessionStore` to `Auth::new`:
+
+- `KeyringStore` from `nsh-auth-keyring`: the macOS Keychain, Windows Credential Manager, or Linux Secret Service.
+- `JsonFileStore`: a local file, for development tools and CLI apps.
+- `MemoryStore`: lost when the app closes.
+
+## Expiry and Refresh
+
+Refresh is not automatic. Call `refresh` when you need a new token. A session counts as expired 60 seconds before its expiry time (`EXPIRY_TOLERANCE_MS`). In TSX, a stored session that has expired is removed at launch, even if it has a refresh token, so the user signs in again.
+
+`Session` hides tokens in its Rust `Debug` output.

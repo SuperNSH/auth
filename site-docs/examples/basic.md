@@ -1,40 +1,39 @@
 ---
 title: Sign-In & Session Restore
-summary: Restore an existing session on launch, sign in with Google, and sign out cleanly in TSX.
+summary: Restore an existing session on launch, sign in with Microsoft, and sign out in TSX.
 ---
 
 ## Complete TSX Screen
 
+`createAuth` loads a stored session when it starts, and removes it if it has expired. The session survives a restart only when a host provides storage. The user profile is not stored, so `auth.user()` is `null` after a restore.
+
+Register the app and add `"schemes": ["com.example.app"]` to `nsh.json`, as in the [overview](/auth/latest/docs/overview/).
+
 ```tsx
-import { Button, Text, View } from "nsh";
-import { createAuth, MemoryStore } from "nsh-auth";
+import { mount, Text, View } from "nsh";
+import { Button } from "nsh/base";
+import { createAuth } from "nsh-auth";
 
 const auth = createAuth({
-  store: new MemoryStore(),
-  providers: {
-    google: {
-      clientId: "your-client-id.apps.googleusercontent.com",
-      redirectUri: "com.example.app://callback",
-    },
-  },
+  clientId: "your-client-id",
+  redirectUri: "com.example.app://callback",
 });
 
 export function AccountScreen() {
-  const user = auth.user.get();
-
-  if (user) {
-    return (
-      <View>
-        <Text>{`Signed in as ${user.email ?? user.sub}`}</Text>
-        <Button onPress={() => auth.signOut()}>Sign out</Button>
-      </View>
-    );
-  }
-
   return (
     <View>
-      <Button onPress={() => auth.signIn("google")}>Sign in with Google</Button>
+      <Text>{auth.error()?.message ?? auth.status()}</Text>
+      {auth.session() ? (
+        <View>
+          <Text>{`Signed in as ${auth.user()?.email ?? "your account"}`}</Text>
+          <Button onPress={() => auth.signOut().catch(() => {})}>Sign out</Button>
+        </View>
+      ) : (
+        <Button onPress={() => auth.signIn("microsoft").catch(() => {})}>Sign in with Microsoft</Button>
+      )}
     </View>
   );
 }
+
+mount(AccountScreen);
 ```

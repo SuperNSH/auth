@@ -3,7 +3,7 @@
   "slug": "auth",
   "name": "nsh-auth",
   "shortName": "Auth",
-  "tagline": "RFC 8252 OAuth 2.0 and OIDC sign-in with PKCE S256 across 9 providers, native browser launchers, and OS keyring persistence.",
+  "tagline": "RFC 8252 OAuth 2.0 and OIDC sign-in with PKCE S256, 9 providers, system browser sign-in, and OS keyring storage for Rust desktop apps.",
   "surface": "Rust + TSX",
   "install": {
     "tsx": "nsh add nsh-auth",
@@ -13,7 +13,7 @@
   "features": [
     {
       "title": "RFC 8252 system-browser flows",
-      "body": "Uses ASWebAuthenticationSession, Android Custom Tabs, and desktop loopback with PKCE S256—never insecure embedded webviews."
+      "body": "Sign-in runs in the system browser, ASWebAuthenticationSession, or Android Custom Tabs, never an embedded webview."
     },
     {
       "title": "Nine built-in providers",
@@ -21,7 +21,7 @@
     },
     {
       "title": "OS keyring & single-flight refresh",
-      "body": "Pair with nsh-auth-keyring for encrypted token persistence and automatic single-flight refresh before expiry."
+      "body": "Rust desktop apps can pair with nsh-auth-keyring to store tokens. Concurrent refresh calls share one request."
     }
   ],
   "examples": [

@@ -5,47 +5,82 @@ summary: Native-first OAuth 2.0 and OIDC sign-in with PKCE S256 across 9 provide
 
 ## Why nsh-auth
 
-`nsh-auth` implements RFC 8252 browser-based OAuth 2.0 and OpenID Connect for Native Shell apps. It enforces PKCE S256, `state` verification, `nonce` checks, and JWKS signature validation across every target.
+`nsh-auth` implements RFC 8252 browser-based OAuth 2.0 and OpenID Connect for Native Shell apps. It uses PKCE S256 where the provider supports it, checks `state`, and for providers that issue ID tokens checks the `nonce` and the token signature.
 
-- **Reactive session signals**: `auth.session`, `auth.user`, `auth.status`, and `auth.error` update UI screens automatically.
-- **Single-flight refresh**: concurrent requests triggering token refresh share one network call and never race refresh tokens.
-- **Deterministic CI testing**: use the built-in `mock` provider and `nsh-auth/testing` utilities without touching live OAuth endpoints.
+- **Reactive session signals**: `auth.session`, `auth.user`, `auth.status`, and `auth.error` update screens on their own.
+- **Single-flight refresh**: concurrent `refresh` calls share one network request.
+- **Testing without live endpoints**: use the `mock` provider with the local server in `tools/mock-oauth`.
 
 ## Installation
 
-Requires NSH `>= 0.11.1`. Add `nsh-auth-keyring` alongside `nsh-auth` if you want OS keychain persistence on desktop targets.
+The NSH version it needs is listed in the repository's `nsh.json`. Rust desktop apps can add `nsh-auth-keyring` to keep sessions in the OS keyring.
 
 ```bash
-# TSX + Rust workspace
+# TSX
 nsh add nsh-auth
 
-# Rust crates
+# Rust
 cargo add nsh-auth nsh-auth-keyring
 ```
 
 ## Quick Start
 
-Configure a provider, launch the system browser flow, and complete the callback:
+This signs in with Microsoft, which accepts a custom scheme as the redirect. It works in packaged iOS, Android and macOS apps.
+
+1. In Microsoft Entra, register an app. Add the "Mobile and desktop applications" platform with the redirect URI `com.example.app://callback`. Do not add a client secret.
+2. Claim the scheme in `nsh.json`, so the browser can return to your app:
+
+```json
+{
+  "schemes": ["com.example.app"]
+}
+```
+
+If your `nsh.json` has a `capabilities` block, also add `"openUrl": { "schemes": ["https"] }` to it. A TSX app also needs `login.microsoftonline.com` and `graph.microsoft.com` under `capabilities.network.hosts`.
+
+3. Put your client ID in the code:
+
+```tsx
+import { createAuth } from "nsh-auth";
+
+const auth = createAuth({
+  clientId: "your-client-id",
+  redirectUri: "com.example.app://callback",
+});
+
+export async function signIn() {
+  await auth.signIn("microsoft");
+}
+```
 
 ```rust
 use std::sync::Arc;
-use nsh_auth::{Auth, AuthConfig, MemoryStore, ProviderId, ReqwestHttp, SystemClock};
 
-pub async fn start_google_sign_in(callback_url: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let auth = Auth::new(
-        AuthConfig::for_provider(ProviderId::Google)
-            .client_id("your-client-id.apps.googleusercontent.com")
+use nsh_auth::{Auth, AuthConfig, AuthError, MemoryStore, ProviderId, ReqwestHttp, Session, SystemClock};
+use nsh_core::element::{next_url_scheme_open_for, open_url};
+use nsh_core::prelude::*;
+
+pub fn microsoft_auth() -> Auth {
+    Auth::new(
+        AuthConfig::for_provider(ProviderId::Microsoft)
+            .client_id("your-client-id")
             .redirect_uri("com.example.app://callback"),
         Arc::new(MemoryStore::new()),
         Arc::new(SystemClock),
-        Arc::new(ReqwestHttp::new()?),
-    );
+        Arc::new(ReqwestHttp::new().expect("HTTP client")),
+    )
+}
 
-    let request = auth.authorize_request(ProviderId::Google)?;
-    println!("Open system browser: {}", request.url);
-
-    let session = auth.complete(ProviderId::Google, callback_url).await?;
-    println!("Signed in expires_at={:?}", session.expires_at_ms);
-    Ok(())
+pub async fn sign_in(auth: &Auth) -> Result<Session, AuthError> {
+    let request = auth.authorize_request(ProviderId::Microsoft)?;
+    let callback = next_url_scheme_open_for("com.example.app");
+    if !open_url(request.url).await {
+        return Err(AuthError::NoLauncher);
+    }
+    auth.complete(ProviderId::Microsoft, &callback.await).await
 }
 ```
+
+Run the Rust `sign_in` in a task, such as with `spawn`.
+
+Other providers, Google included, have their own redirect rules. See [Providers & Broker Setup](/auth/latest/docs/guides/providers/).
