@@ -64,7 +64,16 @@ function fakePlatform(fake: FakeSheet): Platform {
   };
 }
 
+function browserOnlyPlatform(): Platform {
+  return { ...fakePlatform({ platform: "linux", answer: "hang" }), storeAvailable: async () => false };
+}
+
 const fakeSheet = host.params.fakeSheet as unknown as FakeSheet | undefined;
+const platform = fakeSheet
+  ? fakePlatform(fakeSheet)
+  : host.params.browserOnly === true
+    ? browserOnlyPlatform()
+    : undefined;
 const overrides = (host.params.config ?? {}) as unknown as Partial<AuthConfig>;
 
 const auth = createAuth({
@@ -73,7 +82,7 @@ const auth = createAuth({
   brokerUrl: typeof brokerParam === "string" ? brokerParam : undefined,
   nativeAudiences,
   storage: fakeSheet || host.available() ? "auto" : "memory",
-  platform: fakeSheet ? fakePlatform(fakeSheet) : undefined,
+  platform,
   clock: { nowMs: () => Date.now() },
   onAuthorizeUrl: (url) => authorizeUrlDraft.set(url),
   ...overrides,

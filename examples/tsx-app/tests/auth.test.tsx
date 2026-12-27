@@ -1,8 +1,13 @@
 import { base64urlEncode } from "nsh-auth/testing";
 import type { Jwk } from "nsh-auth/testing";
 import type { PendingAuthorize } from "nsh-auth/testing";
-import { expect, open, test } from "nsh/test";
+import { expect, open as openApp, test } from "nsh/test";
 import type { App, HostMessage, StubRequest, StubResponse } from "nsh/test";
+
+function open(entry: string, options: NonNullable<Parameters<typeof openApp>[1]>): Promise<App> {
+  const params = { browserOnly: true, ...options.host?.params };
+  return openApp(entry, { ...options, host: { ...options.host, params } });
+}
 
 const MOCK = "http://127.0.0.1:8755";
 const BROKER = "https://broker.nsh-auth-sandbox.example";
