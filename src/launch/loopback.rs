@@ -1,18 +1,63 @@
 use crate::error::AuthError;
-use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
+use std::io::{ErrorKind, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
+const REBIND_FOR: Duration = Duration::from_secs(1);
+
+type Slot = Mutex<Option<TcpListener>>;
+
+struct Holder {
+    address: SocketAddr,
+    stop: Arc<AtomicBool>,
+    slot: Weak<Slot>,
+}
+
+static HOLDERS: Mutex<Vec<Holder>> = Mutex::new(Vec::new());
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn release(address: SocketAddr) -> bool {
+    let mut holders = lock(&HOLDERS);
+    let Some(index) = holders.iter().position(|h| h.address == address) else {
+        return false;
+    };
+    let holder = holders.swap_remove(index);
+    holder.stop.store(true, Ordering::SeqCst);
+    if let Some(slot) = holder.slot.upgrade() {
+        lock(&slot).take();
+    }
+    true
+}
+
+fn bind(address: SocketAddr) -> std::io::Result<TcpListener> {
+    let ours = release(address);
+    let deadline = Instant::now() + REBIND_FOR;
+    loop {
+        match TcpListener::bind(address) {
+            Err(error)
+                if ours && error.kind() == ErrorKind::AddrInUse && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
+}
 
 const PAGE: &str = "<!doctype html><meta charset=\"utf-8\"><title>Signed in</title><p>Sign-in finished. You can close this window.</p>";
 
 pub(crate) struct Loopback {
     redirect_uri: url::Url,
-    listener: Option<TcpListener>,
+    listener: Arc<Slot>,
     stop: Arc<AtomicBool>,
 }
 
@@ -28,8 +73,9 @@ impl Loopback {
             Some(url::Host::Ipv6(a)) if a.is_loopback() => IpAddr::V6(Ipv6Addr::LOCALHOST),
             _ => return Err(failed("redirect_uri", "not a loopback address")),
         };
-        let listener =
-            TcpListener::bind((address, url.port().unwrap_or(0))).map_err(|e| failed("bind", e))?;
+        let fixed = url.port().map(|port| SocketAddr::new(address, port));
+        let listener = bind(fixed.unwrap_or_else(|| SocketAddr::new(address, 0)))
+            .map_err(|e| failed("bind", e))?;
         listener
             .set_nonblocking(true)
             .map_err(|e| failed("configure", e))?;
@@ -39,10 +85,19 @@ impl Loopback {
             .port();
         url.set_port(Some(port))
             .map_err(|()| failed("port", "not settable"))?;
+        let listener = Arc::new(Mutex::new(Some(listener)));
+        let stop = Arc::new(AtomicBool::new(false));
+        if let Some(address) = fixed {
+            lock(&HOLDERS).push(Holder {
+                address,
+                stop: Arc::clone(&stop),
+                slot: Arc::downgrade(&listener),
+            });
+        }
         Ok(Self {
             redirect_uri: url,
-            listener: Some(listener),
-            stop: Arc::new(AtomicBool::new(false)),
+            listener,
+            stop,
         })
     }
 
@@ -50,11 +105,10 @@ impl Loopback {
         self.redirect_uri.to_string()
     }
 
-    pub(crate) async fn wait(mut self, state: String) -> Result<String, AuthError> {
-        let listener = self
-            .listener
+    pub(crate) async fn wait(self, state: String) -> Result<String, AuthError> {
+        let listener = lock(&self.listener)
             .take()
-            .ok_or_else(|| failed("accept", "already waiting"))?;
+            .ok_or_else(|| failed("accept", "the listener stopped"))?;
         let (done, callback) = oneshot::channel();
         let done = Arc::new(Mutex::new(Some(done)));
         let stop = Arc::clone(&self.stop);
@@ -71,10 +125,7 @@ impl Loopback {
                             let Some(url) = answer(stream, &expected, &state) else {
                                 return;
                             };
-                            let sender = done
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                                .take();
+                            let sender = lock(&done).take();
                             if let Some(sender) = sender {
                                 stop.store(true, Ordering::SeqCst);
                                 let _ = sender.send(url);
@@ -160,6 +211,35 @@ mod tests {
         let page = browser.join().unwrap();
         assert!(page.starts_with("HTTP/1.1 200"));
         assert!(page.contains("Cache-Control: no-store"));
+    }
+
+    fn fixed_redirect() -> String {
+        let free = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = free.local_addr().unwrap().port();
+        format!("http://127.0.0.1:{port}/callback")
+    }
+
+    #[tokio::test]
+    async fn a_new_listener_takes_a_fixed_port_over_from_a_waiting_one() {
+        let redirect = fixed_redirect();
+        let first = Loopback::listen(&redirect).unwrap();
+        let first = tokio::spawn(first.wait("s1".to_owned()));
+        tokio::task::yield_now().await;
+        let second = Loopback::listen(&redirect).unwrap();
+        assert!(first.await.unwrap().is_err());
+        let base = redirect.clone();
+        let browser = std::thread::spawn(move || get(&base, "/callback?code=c&state=s2"));
+        let callback = second.wait("s2".to_owned()).await.unwrap();
+        assert_eq!(callback, format!("{redirect}?code=c&state=s2"));
+        assert!(browser.join().unwrap().starts_with("HTTP/1.1 200"));
+    }
+
+    #[test]
+    fn a_new_listener_takes_a_fixed_port_over_from_an_unopened_one() {
+        let redirect = fixed_redirect();
+        let first = Loopback::listen(&redirect).unwrap();
+        let second = Loopback::listen(&redirect).unwrap();
+        assert_eq!(first.redirect_uri(), second.redirect_uri());
     }
 
     #[test]
