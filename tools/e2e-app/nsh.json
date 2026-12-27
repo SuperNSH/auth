@@ -13,6 +13,9 @@
       "schemes": ["http", "https", "nsh.auth.sandbox"]
     }
   },
+  "android": {
+    "usesCleartextTraffic": true
+  },
   "dependencies": {
     "nsh-auth": { "path": "../.." }
   }
