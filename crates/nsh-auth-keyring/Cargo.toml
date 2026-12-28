@@ -10,7 +10,7 @@ readme = "../../README.md"
 keywords = ["nsh", "keyring", "oauth", "keychain", "secret-service"]
 
 [dependencies]
-nsh-auth = { path = "../..", version = "0.5.0" }
+nsh-auth = { path = "../..", version = "0.6.0" }
 
 [dev-dependencies]
 keyring-core = "1.0"
