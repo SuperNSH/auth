@@ -1,8 +1,13 @@
 import { base64urlEncode } from "nsh-auth/testing";
 import type { Jwk } from "nsh-auth/testing";
 import type { PendingAuthorize } from "nsh-auth/testing";
-import { expect, open, test } from "nsh/test";
+import { expect, open as openApp, test } from "nsh/test";
 import type { App, HostMessage, StubRequest, StubResponse } from "nsh/test";
+
+function open(entry: string, options: NonNullable<Parameters<typeof openApp>[1]>): Promise<App> {
+  const params = { browserOnly: true, ...options.host?.params };
+  return openApp(entry, { ...options, host: { ...options.host, params } });
+}
 
 const MOCK = "http://127.0.0.1:8755";
 const BROKER = "https://broker.nsh-auth-sandbox.example";
@@ -369,6 +374,10 @@ test("a link of another path, or a forged state, does not complete a hostless si
   await app.openWithUrl(`nsh.auth.sandbox://callback?code=${scenario.code}&state=forged`);
   await app.waitFor("text:error state_mismatch");
   expect(app.requests().some((request) => request.url === `${MOCK}/mock/token`)).toBe(false);
+  scenario.nonce = parts.nonce ?? "";
+  await app.openWithUrl(`nsh.auth.sandbox://callback?code=${scenario.code}&state=${parts.state}`);
+  await app.waitFor("text:status authenticated");
+  expect(app.shows("id:error")).toBe(false);
 });
 
 test("a denial at the provider lands in error, not a session", async () => {
@@ -573,6 +582,69 @@ test("a sign-out during an in-flight refresh does not resurrect the session", as
   await shot(app, "14-signout-during-refresh");
 });
 
+test("a sign-in started during a refresh keeps the rotated refresh token", async () => {
+  const keys = await rsaKeys();
+  const app = await signedInWithMock(keys);
+  scenario.refreshDelay = 5000;
+  await app.press("id:refresh");
+  await app.waitFor("text:status refreshing");
+  await app.press("id:sign-in-twice");
+  await app.waitFor("text:status authorizing");
+  await app.clock!.runFor(6000);
+  expect(app.shows("text:status authorizing")).toBe(true);
+  await app.press("id:cancel");
+  await app.waitFor("text:status authenticated");
+  scenario.refreshDelay = 0;
+  await app.press("id:refresh");
+  await app.waitUntil(() => tokenRequests(app, "refresh_token").length === 2);
+  expect(tokenRequests(app, "refresh_token")[1]!.body).toContain("refresh_token=rotated-refresh");
+});
+
+const FACEBOOK_EXCHANGE = "GET https://graph.facebook.com/v27.0/oauth/access_token?*";
+
+async function pasteFacebookCallback(app: App): Promise<void> {
+  await app.waitFor("id:sign-in-facebook");
+  await app.press("id:sign-in-facebook");
+  await app.waitUntil(() => app.openedUrls().length === 1);
+  const parts = authorizeParts(app.openedUrls()[0] ?? "");
+  await app.type("id:callback-url", `nsh.auth.sandbox://callback?code=secret-code&state=${parts.state}`);
+  await app.press("id:submit-callback");
+}
+
+test("a timed-out facebook exchange does not put the code or verifier into the error", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: { [FACEBOOK_EXCHANGE]: { body: {}, delay: 60_000 } },
+  });
+  await pasteFacebookCallback(app);
+  await app.waitUntil(() => app.requests().length === 1);
+  expect(app.requests()[0]!.url).toContain("code_verifier=");
+  await app.clock!.runFor(31_000);
+  await app.waitFor("text:error network");
+  expect(app.shows("text:secrets hidden")).toBe(true);
+});
+
+test("a failed facebook exchange does not put the code or verifier into the error", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: { [FACEBOOK_EXCHANGE]: (request: StubRequest) => ({ error: `error sending request for url (${request.url})` }) },
+  });
+  await pasteFacebookCallback(app);
+  await app.waitFor("text:error network");
+  expect(app.shows("text:secrets hidden")).toBe(true);
+});
+
+test("a callback that is not a URL is refused without repeating it", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", { clock: { time: 0 }, network: {} });
+  await app.waitFor("id:callback-url");
+  await app.type("id:callback-url", "https://[broken?code=secret-code");
+  await app.press("id:submit-callback");
+  await app.waitFor("text:redirect the callback is not a URL");
+});
+
 test("a sign-out during the code exchange does not resurrect the session", async () => {
   const keys = await rsaKeys();
   scenario.reset();
@@ -752,7 +824,7 @@ test("a session expiring within the tolerance margin counts as expired at restor
   const hostStore = new Map<string, unknown>([
     [
       SESSION_KEY,
-      JSON.stringify({ provider: "mock", accessToken: "dying-access", refreshToken: "dying-refresh", expiresAt: 30_000, scope: "openid profile email offline_access" }),
+      JSON.stringify({ provider: "mock", accessToken: "dying-access", expiresAt: 30_000, scope: "openid profile email offline_access" }),
     ],
   ]);
   const app = await open("../App.tsx", { clock: { time: 0 }, host: hostOptions({ store: hostStore, onAuthorize: (url) => url }) });
@@ -1578,5 +1650,392 @@ test("an explicit native-only signIn on a hostless surface reports no_launcher",
   await app.press("id:sign-in-native-facebook");
   await app.waitFor("text:error no_launcher");
   expect(app.shows("text:status error")).toBe(true);
+  expect(app.openedUrls()).toHaveLength(0);
+});
+
+const SCOPE = "openid profile email offline_access";
+
+function storedSession(expiresAt: number, refreshToken: string | undefined = "restored-refresh"): string {
+  return JSON.stringify({ provider: "mock", accessToken: "mock-access", refreshToken, expiresAt, scope: SCOPE });
+}
+
+function tokenRequests(app: App, grant: string): StubRequest[] {
+  return app
+    .requests()
+    .filter((request) => request.method === "POST" && request.url === `${MOCK}/mock/token` && (request.body ?? "").includes(`grant_type=${grant}`));
+}
+
+test("a session stored by 0.5.0 stays signed in and gets its user back", async () => {
+  const keys = await rsaKeys();
+  scenario.reset();
+  const hostStore = new Map<string, unknown>([[SESSION_KEY, storedSession(3_600_000)]]);
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: mockRoutes(keys),
+    host: hostOptions({ store: hostStore, onAuthorize: (url) => url }),
+  });
+  await app.waitFor("text:user Sandbox User");
+  expect(app.shows("text:status authenticated")).toBe(true);
+  await app.waitUntil(() => String(hostStore.get(SESSION_KEY)).includes("Sandbox User"));
+  expect(tokenRequests(app, "refresh_token")).toHaveLength(0);
+});
+
+test("an expired session with a refresh token is refreshed at start", async () => {
+  const keys = await rsaKeys();
+  scenario.reset();
+  const hostStore = new Map<string, unknown>([[SESSION_KEY, storedSession(30_000)]]);
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: mockRoutes(keys),
+    host: hostOptions({ store: hostStore, onAuthorize: (url) => url }),
+  });
+  await app.waitFor("text:expires 3600000");
+  expect(app.shows("text:status authenticated")).toBe(true);
+  expect(tokenRequests(app, "refresh_token")).toHaveLength(1);
+});
+
+test("an offline start keeps the expired session for a later refresh", async () => {
+  const keys = await rsaKeys();
+  scenario.reset();
+  scenario.refreshNetworkError = true;
+  const hostStore = new Map<string, unknown>([[SESSION_KEY, storedSession(30_000)]]);
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: mockRoutes(keys),
+    host: hostOptions({ store: hostStore, onAuthorize: (url) => url }),
+  });
+  await app.waitFor("text:error network");
+  expect(app.shows("text:provider mock")).toBe(true);
+  expect(String(hostStore.get(SESSION_KEY))).toContain("restored-refresh");
+});
+
+test("cancel ends a waiting sign-in and returns to idle", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", { clock: { time: 0 }, network: {} });
+  await app.waitFor("id:sign-in-mock");
+  await app.press("id:sign-in-mock");
+  await app.waitFor("text:status authorizing");
+  await app.press("id:cancel");
+  await app.waitFor("text:status idle");
+  expect(app.shows("id:error")).toBe(false);
+});
+
+test("a sign-in nobody finishes times out", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", { clock: { time: 0 }, network: {}, host: { params: { config: { timeoutMs: 1000 } } } });
+  await app.waitFor("id:sign-in-mock");
+  await app.press("id:sign-in-mock");
+  await app.waitFor("text:status authorizing");
+  await app.clock!.runFor(1500);
+  await app.waitFor("text:error timeout");
+  expect(app.shows("text:status error")).toBe(true);
+});
+
+test("a second sign-in rejects the first", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", { clock: { time: 0 }, network: {} });
+  await app.waitFor("id:sign-in-twice");
+  await app.press("id:sign-in-twice");
+  await app.waitFor("text:first superseded by a new sign-in");
+  expect(app.shows("text:status authorizing")).toBe(true);
+});
+
+test("a stray redirect leaves a signed-in app alone", async () => {
+  const keys = await rsaKeys();
+  const app = await signedInWithMock(keys);
+  await app.type("id:callback-url", "nsh.auth.sandbox://callback?code=old&state=old");
+  await app.press("id:submit-callback");
+  expect(app.shows("text:status authenticated")).toBe(true);
+  expect(app.shows("id:error")).toBe(false);
+});
+
+test("a redirect URI with one slash keeps its scheme", async () => {
+  const keys = await rsaKeys();
+  scenario.reset();
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: mockRoutes(keys),
+    host: {
+      params: { config: { redirectUri: "nsh.auth.sandbox:/callback" } },
+      ...hostOptions({
+        store: new Map(),
+        onAuthorize: (url) => {
+          scenario.nonce = authorizeParts(url).nonce ?? "";
+          return `nsh.auth.sandbox:/callback?code=host-code&state=${authorizeParts(url).state}`;
+        },
+      }),
+    },
+  });
+  await app.waitFor("id:sign-in-mock");
+  await app.press("id:sign-in-mock");
+  await app.waitFor("text:status authenticated");
+  const call = app.host.calls().find((entry) => entry.name === "auth.authorize");
+  expect((call?.data as { scheme?: string }).scheme).toBe("nsh.auth.sandbox");
+});
+
+test("closing the host's sheet is a cancel, not a missing browser", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: {},
+    host: hostOptions({
+      store: new Map(),
+      onAuthorize: () => {
+        throw new Error("cancelled");
+      },
+    }),
+  });
+  await app.waitFor("id:sign-in-mock");
+  await app.press("id:sign-in-mock");
+  await app.waitFor("text:status idle");
+  expect(app.shows("id:error")).toBe(false);
+});
+
+test("a packaged app signs in through the system sheet and keeps the session in the secure store", async () => {
+  const keys = await rsaKeys();
+  scenario.reset();
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: {
+      ...mockRoutes(keys),
+      [`POST ${MOCK}/mock/token`]: { body: { access_token: "mock-access", refresh_token: "mock-refresh" } },
+    },
+    host: { params: { fakeSheet: { platform: "ios", answer: "approve" } } },
+  });
+  await app.waitFor("id:sign-in-mock");
+  await app.press("id:sign-in-mock");
+  await app.waitFor("text:status authenticated");
+  expect(app.shows("text:sheets 1")).toBe(true);
+  expect(app.shows("text:native saved")).toBe(true);
+  expect(app.shows("text:expires 0")).toBe(true);
+  expect(app.openedUrls()).toHaveLength(0);
+});
+
+test("closing the system sheet restores the idle state", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: {},
+    host: { params: { fakeSheet: { platform: "android", answer: "cancel" } } },
+  });
+  await app.waitFor("id:sign-in-mock");
+  await app.press("id:sign-in-mock");
+  await app.waitFor("text:sheets 1");
+  await app.waitFor("text:status idle");
+  expect(app.shows("id:error")).toBe(false);
+});
+
+test("a session in the secure store restores without a host", async () => {
+  const keys = await rsaKeys();
+  scenario.reset();
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: mockRoutes(keys),
+    host: { params: { fakeSheet: { platform: "macos", answer: "hang", stored: storedSession(3_600_000) } } },
+  });
+  await app.waitFor("text:user Sandbox User");
+  expect(app.shows("text:status authenticated")).toBe(true);
+});
+
+test("an OIDC issuer is configured by discovery", async () => {
+  const keys = await rsaKeys();
+  scenario.reset();
+  const issuer = "https://id.nsh-auth-sandbox.example";
+  let nonce = "";
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: {
+      [`GET ${issuer}/.well-known/openid-configuration`]: {
+        body: {
+          issuer,
+          authorization_endpoint: `${issuer}/authorize`,
+          token_endpoint: `${issuer}/token`,
+          jwks_uri: `${issuer}/jwks`,
+        },
+      },
+      [`POST ${issuer}/token`]: async () => ({
+        body: {
+          access_token: "oidc-access",
+          expires_in: 3600,
+          id_token: await signIdToken(keys, { iss: issuer, sub: "oidc-user", aud: CLIENT_ID, name: "Discovered User", exp: 3600, nonce }),
+        },
+      }),
+      [`GET ${issuer}/jwks`]: { body: { keys: [{ ...keys.publicJwk, kid: "sandbox-key", alg: "RS256", use: "sig" }] } },
+    },
+    host: { params: { config: { oidc: { issuer } } } },
+  });
+  await app.waitFor("id:sign-in-oidc");
+  await app.press("id:sign-in-oidc");
+  await app.waitFor("text:status authorizing");
+  await app.waitUntil(() => app.openedUrls().length === 1);
+  const url = app.openedUrls()[0] ?? "";
+  expect(url.startsWith(`${issuer}/authorize?`)).toBe(true);
+  nonce = authorizeParts(url).nonce ?? "";
+  await app.type("id:callback-url", `nsh.auth.sandbox://callback?code=oidc-code&state=${authorizeParts(url).state}`);
+  await app.press("id:submit-callback");
+  await app.waitFor("text:user Discovered User");
+});
+
+test("facebook's limited login token is verified before it signs anyone in", async () => {
+  const keys = await rsaKeys();
+  scenario.reset();
+  const hostStore = new Map<string, unknown>();
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: {
+      "GET https://limited.facebook.com/.well-known/oauth/openid/jwks/": {
+        body: { keys: [{ ...keys.publicJwk, ...NATIVE_KEYS }] },
+      },
+    },
+    host: hostOptions({
+      store: hostStore,
+      onAuthorize: (url) => url,
+      nativeSignIn: async (request) => ({
+        provider: "facebook",
+        authenticationToken: await signIdToken(keys, {
+          iss: "https://www.facebook.com",
+          sub: "fb-limited",
+          aud: CLIENT_ID,
+          name: "Limited Login",
+          exp: 3600,
+          nonce: request.nonce,
+        }),
+      }),
+    }),
+  });
+  await app.waitFor("id:sign-in-facebook");
+  await app.press("id:sign-in-facebook");
+  await app.waitFor("text:user Limited Login");
+  await app.press("id:sign-out");
+  await app.waitFor("text:status idle");
+  expect(app.requests().some((request) => request.url.startsWith("https://graph.facebook.com"))).toBe(false);
+});
+
+test("signing out of facebook deletes the permission with the access token", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: {
+      [`GET ${FACEBOOK_ME}`]: { body: { id: "fb-user-1", name: "Facebook Native" } },
+      "DELETE https://graph.facebook.com/v27.0/me/permissions": { body: { success: true } },
+    },
+    host: hostOptions({
+      store: new Map(),
+      onAuthorize: (url) => url,
+      nativeSignIn: () => ({ provider: "facebook", accessToken: "fb-native-token" }),
+    }),
+  });
+  await app.waitFor("id:sign-in-facebook");
+  await app.press("id:sign-in-facebook");
+  await app.waitFor("text:status authenticated");
+  await app.press("id:sign-out");
+  await app.waitFor("text:status idle");
+  const revoke = app.requests().find((request) => request.method === "DELETE");
+  expect(revoke?.headers["authorization"]).toBe("Bearer fb-native-token");
+  expect(app.shows("id:error")).toBe(false);
+});
+
+test("a failed revocation is reported and still signs out", async () => {
+  const keys = await rsaKeys();
+  scenario.reset();
+  const routes = mockRoutes(keys);
+  routes[`POST ${MOCK}/mock/revoke`] = { status: 503, body: {} };
+  const hostStore = new Map<string, unknown>([[SESSION_KEY, storedSession(3_600_000)]]);
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: routes,
+    host: hostOptions({ store: hostStore, onAuthorize: (url) => url }),
+  });
+  await app.waitFor("text:status authenticated");
+  await app.press("id:sign-out");
+  await app.waitFor("text:error server_error");
+  expect(app.shows("id:sign-in-mock")).toBe(true);
+  expect(hostStore.has(SESSION_KEY)).toBe(false);
+});
+
+for (const storage of ["auto", "native"] as const) {
+  test(`without a native module the browser loop signs in and storage ${storage} needs no error`, async () => {
+    const keys = await rsaKeys();
+    scenario.reset();
+    const app = await open("../App.tsx", {
+      clock: { time: 0 },
+      network: mockRoutes(keys),
+      host: { params: { noNativeModule: true, config: { storage } } },
+    });
+    await app.waitFor("id:sign-in-mock");
+    await app.press("id:sign-in-mock");
+    await app.waitFor("text:status authorizing");
+    const parts = authorizeParts(app.openedUrls()[0] ?? "");
+    scenario.nonce = parts.nonce ?? "";
+    await app.openWithUrl(`${REDIRECT}?code=${scenario.code}&state=${parts.state}`);
+    await app.waitFor("text:status authenticated");
+    expect(app.shows("id:error")).toBe(false);
+    await app.press("id:sign-out");
+    await app.waitFor("text:status idle");
+    expect(app.shows("id:error")).toBe(false);
+  });
+}
+
+test("without a native module a loopback redirect goes to the browser, not to a listener", async () => {
+  scenario.reset();
+  const redirectUri = "http://127.0.0.1/callback";
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: {},
+    host: { params: { noNativeModule: true, config: { redirectUri } } },
+  });
+  await app.waitFor("id:sign-in-mock");
+  await app.press("id:sign-in-mock");
+  await app.waitFor("text:status authorizing");
+  expect(new URL(app.openedUrls()[0] ?? "").searchParams.get("redirect_uri")).toBe(redirectUri);
+  expect(app.shows("id:error")).toBe(false);
+});
+
+test("without a native module the host's bridge signs in and keeps the session", async () => {
+  const keys = await rsaKeys();
+  scenario.reset();
+  const hostStore = new Map<string, unknown>();
+  const hosted = hostOptions({
+    store: hostStore,
+    onAuthorize: (url) => {
+      scenario.nonce = authorizeParts(url).nonce ?? "";
+      return `${REDIRECT}?code=host-code&state=${authorizeParts(url).state}`;
+    },
+  });
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: mockRoutes(keys),
+    host: { ...hosted, params: { noNativeModule: true } },
+  });
+  await app.waitFor("id:sign-in-mock");
+  await app.press("id:sign-in-mock");
+  await app.waitFor("text:status authenticated");
+  expect(typeof hostStore.get(SESSION_KEY)).toBe("string");
+  expect(app.shows("id:error")).toBe(false);
+});
+
+test("without a native module there is no native-only sign-in", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", { clock: { time: 0 }, network: {}, host: { params: { noNativeModule: true } } });
+  await app.waitFor("id:sign-in-native-facebook");
+  await app.press("id:sign-in-native-facebook");
+  await app.waitFor("text:error no_launcher");
+  expect(app.openedUrls()).toHaveLength(0);
+});
+
+test("an app that links the module reaches it and its system sheet", async () => {
+  const keys = await rsaKeys();
+  scenario.reset();
+  const app = await open("./native-module.tsx", {
+    clock: { time: 0 },
+    network: {
+      ...mockRoutes(keys),
+      [`POST ${MOCK}/mock/token`]: { body: { access_token: "mock-access", refresh_token: "mock-refresh" } },
+    },
+    host: { params: { browserOnly: false } },
+  });
+  await app.waitFor("id:sign-in-mock");
+  await app.press("id:sign-in-mock");
+  await app.waitFor("text:status authenticated");
   expect(app.openedUrls()).toHaveLength(0);
 });

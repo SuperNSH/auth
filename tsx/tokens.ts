@@ -1,4 +1,5 @@
 import { AuthError, type AuthErrorCode } from "./errors";
+import { parseObject, request, type Reply } from "./http";
 import type { ProviderConfig } from "./providers";
 
 export interface TokenResponse {
@@ -15,6 +16,7 @@ export interface ExchangeOptions {
   redirectUri: string;
   code: string;
   codeVerifier?: string;
+  relayed?: boolean;
   brokerUrl?: string;
   nowMs: () => number;
   fallbackScope: string;
@@ -29,24 +31,34 @@ export interface RefreshOptions {
   fallbackScope: string;
 }
 
-const DEFAULT_EXPIRES_IN = 3600;
+export interface RevokeOptions {
+  config: ProviderConfig;
+  brokerUrl?: string;
+  clientId?: string;
+  token: string;
+  tokenTypeHint?: "access_token" | "refresh_token";
+}
+
+type Grant = "code" | "refresh";
+
+function brokerBase(config: ProviderConfig, brokerUrl: string | undefined): string {
+  if (!brokerUrl) {
+    throw new AuthError("broker_error", `${config.id} needs brokerUrl: its client secret must never live in the app`);
+  }
+  return brokerUrl.replace(/\/+$/, "").replace(/\/token$/, "");
+}
 
 export async function exchangeCode(options: ExchangeOptions): Promise<TokenResponse> {
   const provider = options.config;
+  const verifier = provider.usePkce || options.relayed ? options.codeVerifier : undefined;
   if (provider.needsBroker) {
-    if (!options.brokerUrl) {
-      throw new AuthError("broker_error", `${provider.id} needs brokerUrl: its client secret must never live in the app`);
-    }
-    return fromBroker(
-      await postJson(`${options.brokerUrl}/token`, {
-        provider: provider.id,
-        code: options.code,
-        ...(provider.usePkce ? { codeVerifier: options.codeVerifier } : {}),
-        redirectUri: options.redirectUri,
-      }),
-      options.nowMs,
-      options.fallbackScope,
-    );
+    const reply = await postJson(`${brokerBase(provider, options.brokerUrl)}/token`, {
+      provider: provider.id,
+      code: options.code,
+      ...(verifier ? { codeVerifier: verifier } : {}),
+      redirectUri: options.redirectUri,
+    });
+    return fromBroker(reply, "code", options.nowMs, options.fallbackScope);
   }
   if (!provider.tokenUrl) throw new AuthError("unknown", `${provider.id} has no token endpoint`);
   if (provider.tokenMethod === "GET") {
@@ -54,157 +66,132 @@ export async function exchangeCode(options: ExchangeOptions): Promise<TokenRespo
     url.searchParams.set("client_id", options.clientId);
     url.searchParams.set("redirect_uri", options.redirectUri);
     url.searchParams.set("code", options.code);
-    if (provider.usePkce && options.codeVerifier) url.searchParams.set("code_verifier", options.codeVerifier);
-    return fromDirect(await getJson(url.toString()), options.nowMs, options.fallbackScope);
+    if (verifier) url.searchParams.set("code_verifier", verifier);
+    const reply = await request(url.toString(), { method: "GET", headers: { accept: "application/json" } });
+    return fromDirect(reply, "code", options.nowMs, options.fallbackScope);
   }
   const form = new URLSearchParams();
   form.set("grant_type", "authorization_code");
   form.set("code", options.code);
   form.set("redirect_uri", options.redirectUri);
   form.set("client_id", options.clientId);
-  if (provider.usePkce && options.codeVerifier) form.set("code_verifier", options.codeVerifier);
-  return fromDirect(await postForm(provider.tokenUrl, form), options.nowMs, options.fallbackScope);
+  if (verifier) form.set("code_verifier", verifier);
+  return fromDirect(await postForm(provider.tokenUrl, form), "code", options.nowMs, options.fallbackScope);
 }
 
 export async function refreshTokens(options: RefreshOptions): Promise<TokenResponse> {
   const provider = options.config;
   if (provider.needsBroker) {
-    if (!options.brokerUrl) {
-      throw new AuthError("broker_error", `${provider.id} needs brokerUrl: its client secret must never live in the app`);
-    }
-    return fromBroker(
-      await postJson(`${options.brokerUrl}/token`, { provider: provider.id, refreshToken: options.refreshToken }),
-      options.nowMs,
-      options.fallbackScope,
-    );
+    const reply = await postJson(`${brokerBase(provider, options.brokerUrl)}/token`, {
+      provider: provider.id,
+      refreshToken: options.refreshToken,
+    });
+    return fromBroker(reply, "refresh", options.nowMs, options.fallbackScope);
   }
   if (!provider.tokenUrl) throw new AuthError("unknown", `${provider.id} has no token endpoint`);
   const form = new URLSearchParams();
   form.set("grant_type", "refresh_token");
   form.set("refresh_token", options.refreshToken);
   form.set("client_id", options.clientId);
-  return fromDirect(await postForm(provider.tokenUrl, form), options.nowMs, options.fallbackScope);
-}
-
-export interface RevokeOptions {
-  config: ProviderConfig;
-  brokerUrl?: string;
-  token: string;
+  return fromDirect(await postForm(provider.tokenUrl, form), "refresh", options.nowMs, options.fallbackScope);
 }
 
 export async function revokeToken(options: RevokeOptions): Promise<void> {
   const provider = options.config;
   if (provider.needsBroker) {
-    if (!options.brokerUrl) {
-      throw new AuthError("broker_error", `${provider.id} needs brokerUrl: its client secret must never live in the app`);
-    }
-    await postJson(`${options.brokerUrl}/revoke`, { provider: provider.id, token: options.token });
+    const reply = await postJson(`${brokerBase(provider, options.brokerUrl)}/revoke`, {
+      provider: provider.id,
+      token: options.token,
+      ...(options.tokenTypeHint ? { token_type_hint: options.tokenTypeHint } : {}),
+    });
+    if (reply.status >= 500) throw new AuthError("server_error", `revoke returned ${reply.status}`);
+    if (!reply.ok) throw new AuthError("broker_error", `broker returned status ${reply.status}`);
     return;
   }
   if (!provider.revokeUrl) return;
-  const form = new URLSearchParams();
-  form.set("token", options.token);
-  let response: Response;
-  try {
-    response = await fetch(provider.revokeUrl, {
-      method: provider.revokeMethod ?? "POST",
-      body: form.toString(),
-      headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+  let reply: Reply;
+  if (provider.revokeMethod === "DELETE") {
+    reply = await request(provider.revokeUrl, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${options.token}`, accept: "application/json" },
     });
-  } catch (error) {
-    throw new AuthError("network", `revoke request failed: ${String(error)}`);
+  } else {
+    const form = new URLSearchParams();
+    form.set("token", options.token);
+    if (provider.id !== "google") {
+      if (options.tokenTypeHint) form.set("token_type_hint", options.tokenTypeHint);
+      if (options.clientId) form.set("client_id", options.clientId);
+    }
+    reply = await postForm(provider.revokeUrl, form);
   }
-  if (!response.ok) throw new AuthError("unknown", `revoke failed with status ${response.status}`);
+  if (reply.status >= 500) throw new AuthError("server_error", `revoke returned ${reply.status}`);
+  if (!reply.ok) throw new AuthError("unknown", `revoke failed with status ${reply.status}`);
 }
 
-function fromDirect(body: Record<string, unknown>, nowMs: () => number, fallbackScope: string): TokenResponse {
-  if (typeof body.access_token !== "string") throw tokenError(body);
-  const expiresIn = typeof body.expires_in === "number" ? body.expires_in : DEFAULT_EXPIRES_IN;
+function response(
+  body: Record<string, unknown>,
+  accessToken: string,
+  names: { refresh: string; id: string; expires: string },
+  nowMs: () => number,
+  fallbackScope: string,
+): TokenResponse {
+  const expiresIn = body[names.expires];
+  const refreshToken = body[names.refresh];
+  const idToken = body[names.id];
   return {
-    accessToken: body.access_token,
-    refreshToken: typeof body.refresh_token === "string" ? body.refresh_token : undefined,
-    idToken: typeof body.id_token === "string" ? body.id_token : undefined,
-    expiresAt: nowMs() + expiresIn * 1000,
+    accessToken,
+    refreshToken: typeof refreshToken === "string" ? refreshToken : undefined,
+    idToken: typeof idToken === "string" ? idToken : undefined,
+    expiresAt: typeof expiresIn === "number" && expiresIn > 0 ? nowMs() + expiresIn * 1000 : 0,
     scope: typeof body.scope === "string" && body.scope ? body.scope : fallbackScope,
   };
 }
 
-function fromBroker(body: Record<string, unknown>, nowMs: () => number, fallbackScope: string): TokenResponse {
+function fromDirect(reply: Reply, grant: Grant, nowMs: () => number, fallbackScope: string): TokenResponse {
+  if (reply.status >= 500) throw new AuthError("server_error", `${reply.url.split("?")[0]} returned ${reply.status}`);
+  const body = parseObject(reply.text);
+  if (!body) throw new AuthError("unknown", `the token endpoint returned ${reply.status} and no JSON`);
+  if (!reply.ok || typeof body.access_token !== "string") throw tokenError(body, grant, "unknown", reply.status);
+  return response(body, body.access_token, { refresh: "refresh_token", id: "id_token", expires: "expires_in" }, nowMs, fallbackScope);
+}
+
+function fromBroker(reply: Reply, grant: Grant, nowMs: () => number, fallbackScope: string): TokenResponse {
+  if (reply.status >= 500) throw new AuthError("server_error", `broker returned status ${reply.status}`);
+  const body = parseObject(reply.text);
+  if (!body) throw new AuthError("broker_error", `broker returned status ${reply.status} and no JSON`);
+  if (!reply.ok) {
+    const { code } = tokenError(body, grant, "broker_error", reply.status);
+    throw new AuthError(code, `broker returned status ${reply.status}`);
+  }
   if (typeof body.accessToken !== "string") {
     throw new AuthError("broker_error", "the broker response has no accessToken");
   }
-  const expiresIn = typeof body.expiresIn === "number" ? body.expiresIn : DEFAULT_EXPIRES_IN;
-  return {
-    accessToken: body.accessToken,
-    refreshToken: typeof body.refreshToken === "string" ? body.refreshToken : undefined,
-    idToken: typeof body.idToken === "string" ? body.idToken : undefined,
-    expiresAt: nowMs() + expiresIn * 1000,
-    scope: typeof body.scope === "string" && body.scope ? body.scope : fallbackScope,
-  };
+  return response(body, body.accessToken, { refresh: "refreshToken", id: "idToken", expires: "expiresIn" }, nowMs, fallbackScope);
 }
 
-function tokenError(body: Record<string, unknown>): AuthError {
-  const error = typeof body.error === "string" ? body.error : "unknown";
+function tokenError(body: Record<string, unknown>, grant: Grant, fallback: AuthErrorCode, status: number): AuthError {
+  const error = typeof body.error === "string" ? body.error : "";
   const description = typeof body.error_description === "string" ? body.error_description : "";
-  if (error === "invalid_grant" && /expired/i.test(description)) {
-    return new AuthError("expired_code", description || error);
+  if (error === "invalid_grant") {
+    const expired = grant === "code" && /expired/i.test(description);
+    return new AuthError(expired ? "expired_code" : "invalid_grant", description || error);
   }
-  if (error === "invalid_grant") return new AuthError("invalid_grant", description || error);
   if (error === "access_denied") return new AuthError("access_denied", description || error);
-  return new AuthError("unknown", description || error);
+  return new AuthError(fallback, description || error || `the token request failed with status ${status}`);
 }
 
-async function postForm(url: string, form: URLSearchParams): Promise<Record<string, unknown>> {
-  const response = await send(url, {
+function postForm(url: string, form: URLSearchParams): Promise<Reply> {
+  return request(url, {
     method: "POST",
     body: form.toString(),
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
   });
-  rejectServerError(response);
-  return readJson(response);
 }
 
-async function postJson(url: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const response = await send(url, {
+function postJson(url: string, payload: Record<string, unknown>): Promise<Reply> {
+  return request(url, {
     method: "POST",
     body: JSON.stringify(payload),
     headers: { "content-type": "application/json", accept: "application/json" },
   });
-  rejectServerError(response);
-  const body = await readBody(response, "broker_error");
-  if (!response.ok) throw new AuthError("broker_error", `broker returned status ${response.status}`);
-  return body;
-}
-
-async function getJson(url: string): Promise<Record<string, unknown>> {
-  const response = await send(url, { method: "GET", headers: { accept: "application/json" } });
-  rejectServerError(response);
-  return readJson(response);
-}
-
-function rejectServerError(response: Response): void {
-  if (response.status >= 500) {
-    throw new AuthError("server_error", `${response.url} returned ${response.status}`);
-  }
-}
-
-async function send(url: string, init: RequestInit): Promise<Response> {
-  try {
-    return await fetch(url, init);
-  } catch (error) {
-    throw new AuthError("network", `request failed: ${String(error)}`);
-  }
-}
-
-async function readJson(response: Response): Promise<Record<string, unknown>> {
-  return readBody(response, "unknown");
-}
-
-async function readBody(response: Response, malformed: AuthErrorCode): Promise<Record<string, unknown>> {
-  if (response.status === 204) return {};
-  try {
-    return (await response.json()) as Record<string, unknown>;
-  } catch {
-    throw new AuthError(malformed, `response from ${response.url} is not JSON`);
-  }
 }

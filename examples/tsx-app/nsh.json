@@ -24,11 +24,13 @@
         "graph.microsoft.com",
         "x.com",
         "api.x.com",
-        "broker.nsh-auth-sandbox.example"
+        "broker.nsh-auth-sandbox.example",
+        "limited.facebook.com",
+        "id.nsh-auth-sandbox.example"
       ]
     },
     "openUrl": { "schemes": ["https", "http"] },
-    "host": ["auth.authorize", "auth.nativeSignIn", "auth.pendingAuthorize", "auth.store.save", "auth.store.load", "auth.store.clear"]
+    "host": ["auth.authorize", "auth.nativeSignIn", "auth.nativeSignOut", "auth.pendingAuthorize", "auth.store.save", "auth.store.load", "auth.store.clear"]
   },
   "dependencies": {
     "nsh-auth": { "path": "../.." }

@@ -8,7 +8,7 @@ repository.workspace = true
 authors.workspace = true
 readme = "README.md"
 keywords = ["nsh", "oauth", "oidc", "pkce", "sign-in"]
-include = ["/Cargo.toml", "/LICENSE", "/README.md", "/THIRD_PARTY_NOTICES.md", "/nsh.json", "/src/**", "/tsx/**"]
+include = ["/Cargo.toml", "/LICENSE", "/README.md", "/THIRD_PARTY_NOTICES.md", "/nsh.json", "/src/**", "/tsx/**", "/web/**"]
 
 [workspace]
 members = ["crates/nsh-auth-keyring"]
@@ -36,10 +36,78 @@ rand = "0.8"
 sha2 = "0.10"
 base64 = "0.22"
 rsa = { version = "0.9", features = ["sha2"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+tokio = { version = "1", default-features = false, features = ["sync"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt", "macros"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+keyring-core = "1.0"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+keyring-core = "1.0"
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+objc2 = "0.6.4"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData",
+    "NSEnumerator", "NSError", "NSObject", "NSPersonNameComponents", "NSPersonNameComponentsFormatter", "NSSet", "NSString", "NSURL", "NSBundle"] }
+objc2-authentication-services = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "ASAuthorization",
+    "ASAuthorizationAppleIDCredential",
+    "ASAuthorizationAppleIDProvider",
+    "ASAuthorizationAppleIDRequest",
+    "ASAuthorizationController",
+    "ASAuthorizationCredential",
+    "ASAuthorizationError",
+    "ASAuthorizationOpenIDRequest",
+    "ASAuthorizationProvider",
+    "ASAuthorizationRequest",
+    "ASFoundation",
+    "ASWebAuthenticationSession",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0", default-features = false, features = ["keychain"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+apple-native-keyring-store = { version = "1.0", default-features = false, features = ["protected"] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIApplication", "UIResponder", "UIScene", "UIView", "UIWindow", "UIWindowScene"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2.0"
+ndk-context = "0.1.1"
+nsh-platform-android = "0.11.1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = "1.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { version = "1.0.1", default-features = false, features = ["rt-async-io-crypto-rust"] }
+secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 getrandom = { version = "0.2", features = ["js"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "AbortSignal",
+    "BroadcastChannel",
+    "EventTarget",
+    "Headers",
+    "Location",
+    "MessageEvent",
+    "Request",
+    "RequestInit",
+    "Response",
+    "Window",
+] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+wasm-bindgen-test = "0.3"

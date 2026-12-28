@@ -100,7 +100,9 @@ fn status_line(launcher: Launcher) -> impl IntoElement {
 fn status_text(status: nsh_auth::AuthStatus) -> &'static str {
     match status {
         nsh_auth::AuthStatus::Idle => "Idle",
-        nsh_auth::AuthStatus::SigningIn => "Waiting for the browser to return…",
+        nsh_auth::AuthStatus::Authorizing | nsh_auth::AuthStatus::SigningIn => {
+            "Waiting for the browser to return…"
+        }
         nsh_auth::AuthStatus::Refreshing => "Refreshing the session…",
         nsh_auth::AuthStatus::SignedIn => "Signed in",
         nsh_auth::AuthStatus::SignedOut => "Signed out",

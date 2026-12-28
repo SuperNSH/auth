@@ -36,10 +36,13 @@ pub(crate) fn verify(
         .verify(signing_input(token).as_bytes(), &signature)
         .map_err(|_| AuthError::Unknown("id token signature verification failed".to_owned()))?;
 
-    if let Some(exp) = claims.get("exp").and_then(|v| v.as_i64())
-        && exp * 1000 <= checks.now_ms
-    {
-        return Err(AuthError::Unknown("id token is expired".to_owned()));
+    match claims.get("exp").and_then(|v| v.as_i64()) {
+        Some(exp) if exp.saturating_mul(1000) > checks.now_ms => {}
+        _ => {
+            return Err(AuthError::Unknown(
+                "id token is expired or has no exp".to_owned(),
+            ));
+        }
     }
     if let Some(expected) = checks.nonce {
         let got = claims.get("nonce").and_then(|v| v.as_str());

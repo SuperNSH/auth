@@ -10,8 +10,8 @@ under this directory.
   configuration (`provider` / `mockBaseUrl` launcher extras, loopback rewritten
   to `10.0.2.2` on the emulator), the cancelled/resume bookkeeping, and the
   persisted pending-authorize record (below).
-- `NativeSignInModule.kt` - the native SDK adapters behind `auth.nativeSignIn`:
-  Google through Credential Manager (`androidx.credentials:credentials` +
+- `NativeSignInModule.kt` - the native SDK adapters behind `auth.nativeSignIn`
+  and `auth.nativeSignOut`: Google through Credential Manager (`androidx.credentials:credentials` +
   `credentials-play-services-auth` 1.6.0, `googleid` 1.2.1) and Facebook
   through `facebook-login` 19.0.1. Both SDKs work from this host's plain
   `Activity`, verified against the resolved artifacts: Credential Manager's
@@ -21,8 +21,9 @@ under this directory.
   `logIn(Activity, permissions)` overload exists exactly for activities that
   are not an `ActivityResultRegistryOwner` (the result returns through
   `onActivityResult`; the registry-based overload needs a ComponentActivity).
-  Google needs a web client id string (`GetGoogleIdOption.Builder
-  .setServerClientId`): the host reads it from the manifest meta-data
+  Google uses the button flow,
+  [`GetSignInWithGoogleOption`](https://developer.android.com/identity/sign-in/credential-manager-siwg),
+  because sign-in starts from a button press. It needs a web client id string: the host reads it from the manifest meta-data
   `nsh.auth.server-client-id` and passes it to the module's constructor, and a
   production app without it gets a loud configuration rejection instead of a
   sandbox fallback - the returned id_token's `aud` carries this id, so the
@@ -30,12 +31,14 @@ under this directory.
   host-owned: neither credentials 1.6.0 nor googleid 1.2.1 defines a manifest
   key for it (verified in the resolved AARs). The sandbox host manifest
   carries the obviously-fake `nsh-auth-sandbox-web.apps.googleusercontent.com`,
-  and `googleid` 1.2.1 has `setNonce`, so the RAW nonce from the core is bound
+  and the option has `setNonce`, so the RAW nonce from the core is bound
   verbatim into the returned id_token (Android-Google, unlike iOS-Apple's
   sha256 rule). With our unregistered client id the failure is Google's own
   error surfaced as the `GetCredentialException` message - the expected
-  sandbox outcome. Facebook login (permissions `public_profile`, `email`)
-  needs the two `com.facebook.sdk.*` meta-data entries in the host manifest:
+  sandbox outcome. Credential Manager
+  takes no extra OAuth scopes, so the reply's `scopes` is always
+  `openid email profile`. Facebook login asks for the request's `scopes`
+  without `openid`, or `public_profile` and `email`. It needs the two `com.facebook.sdk.*` meta-data entries in the host manifest:
   19.0.1 does not crash without them (`FacebookInitProvider` catches the init
   failure and logs at INFO, so "it didn't crash" is never "it initialized"),
   but every SDK call then fails at use time. SDK flows keep no pending record
@@ -54,7 +57,8 @@ under this directory.
   custom-tab-capable browsers and puts the user's default browser first.
 - `CustomTabManager.kt` - translated from AppAuth-Android's
   `browser/CustomTabManager.java` (Apache-2.0, same provenance): binds the
-  browser's `CustomTabsService`, calls `warmup(0)` once connected, creates a
+  browser's `CustomTabsService` before each tab (rebinding only when the selected
+  browser changes, unbinding on host destroy), calls `warmup(0)` once connected, creates a
   session and asks for `mayLaunchUrl` prefetch of the authorize URL, waits up
   to 1 s for the connection, and falls back to a session-less tab (or a plain
   ACTION_VIEW for browsers without custom tabs) instead of failing.
@@ -81,7 +85,8 @@ also granted in the host's `setGrantedCapabilities` and declared by the demo's
 | Name | Args | Reply | Reject message |
 |---|---|---|---|
 | `auth.authorize` | `{url, scheme, verifier?, state?, provider?}` - `scheme` must be `nsh.auth.sandbox`, the scheme the host manifest routes; the last three are optional resumption metadata for the pending record | `{callbackUrl}` | `cancelled`, `cancelled: superseded by a new authorize call`, `cancelled: host destroyed`, `auth.authorize: no browser is installed on this device; the authorize URL cannot be opened`, a not-registered-scheme error, or an argument error |
-| `auth.nativeSignIn` | `{provider: "google" \| "facebook", nonce?}` - `nonce` is the RAW nonce from the core | `{provider: "google", idToken, nonce?}` or `{provider: "facebook", accessToken, expiresAt?}` (`expiresAt` is ms since epoch) | `cancelled` (user cancelled either SDK surface), `cancelled: superseded by a new nativeSignIn call`, `cancelled: host destroyed`, or the SDK's own error message (Google's `GetCredentialException`, Facebook's `FacebookException`); google without `nsh.auth.server-client-id` in the host manifest rejects with a configuration error (no sandbox fallback); an unknown provider name rejects with an argument error |
+| `auth.nativeSignIn` | `{provider: "google" \| "facebook", nonce?, scopes?: string[]}` - `nonce` is the RAW nonce from the core | `{provider: "google", idToken, scopes, nonce?}` or `{provider: "facebook", accessToken, expiresAt, scopes}` (`expiresAt` is ms since epoch) | `cancelled` (user cancelled either SDK surface), `cancelled: superseded by a new nativeSignIn call`, `cancelled: host destroyed`, or the SDK's own error message (Google's `GetCredentialException`, Facebook's `FacebookException`); google without `nsh.auth.server-client-id` in the host manifest rejects with a configuration error (no sandbox fallback); an unknown provider name rejects with an argument error |
+| `auth.nativeSignOut` | `{provider: "google" \| "apple" \| "facebook"}` | `{}` (google clears the Credential Manager state, facebook logs out, apple has nothing to do) | unknown provider, or the SDK's error message |
 | `auth.pendingAuthorize` | `{}` to report, `{clear: true}` to consume | `{scheme, url, state?, provider?, verifier?, callbackUrl?}` or `{}` when nothing is parked | - |
 | `auth.store.save` | `{key, value}` | `{}` | storage error message |
 | `auth.store.load` | `{key}` | `{value: string \| null}` | storage error message |
@@ -96,7 +101,8 @@ loads; the host is the source of truth):
 ```
 
 `mockBaseUrl` and `autoStart` are present only when the corresponding launcher
-extra was set.
+extra was set. The extras are honoured only in debuggable builds
+(`FLAG_DEBUGGABLE`), because the activity is exported.
 
 Redirect mechanism: the provider returns to `nsh.auth.sandbox://callback`
 (query included); the VIEW/BROWSABLE intent filter on the single-task

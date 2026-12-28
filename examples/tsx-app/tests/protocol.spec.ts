@@ -4,11 +4,15 @@ import { base64urlDecode, base64urlEncode } from "../../../tsx/base64";
 import { parseCallback } from "../../../tsx/callback";
 import { AuthError } from "../../../tsx/errors";
 import { decodeJwt, verifyIdToken } from "../../../tsx/jwks";
+import { discoverOidc } from "../../../tsx/discovery";
+import { request } from "../../../tsx/http";
 import { codeChallengeS256, createCodeVerifier, createNonce, createState, sha256Hex } from "../../../tsx/pkce";
 import { providerConfig } from "../../../tsx/providers";
+import type { Platform } from "../../../tsx/platform";
+import { NativeStore } from "../../../tsx/store";
 import { sessionExpired, type Session } from "../../../tsx/types";
 import { exchangeCode, refreshTokens, revokeToken } from "../../../tsx/tokens";
-import { mapUserInfo } from "../../../tsx/userinfo";
+import { fetchPrimaryEmail, fetchUserInfo, mapUserInfo } from "../../../tsx/userinfo";
 
 interface Hit {
   method: string;
@@ -563,4 +567,174 @@ describe("user mapping", () => {
     expect(x).toMatchObject({ id: "x1", name: "X User" });
     expect(() => mapUserInfo("mock", {})).toThrow();
   });
+});
+
+describe("limits and revocation", () => {
+  interface Seen {
+    method: string;
+    path: string;
+    body: string;
+    authorization: string | null;
+  }
+
+  async function withServer(
+    answer: (path: string) => Response | Promise<Response>,
+    run: (url: string, seen: Seen[]) => Promise<void>,
+  ): Promise<void> {
+    const seen: Seen[] = [];
+    const own = Bun.serve({
+      port: 0,
+      async fetch(incoming) {
+        const path = new URL(incoming.url).pathname;
+        seen.push({ method: incoming.method, path, body: await incoming.text(), authorization: incoming.headers.get("authorization") });
+        return answer(path);
+      },
+    });
+    try {
+      await run(`http://127.0.0.1:${own.port}`, seen);
+    } finally {
+      own.stop(true);
+    }
+  }
+
+  const failure = (work: Promise<unknown>): Promise<AuthError> =>
+    work.then(
+      () => {
+        throw new Error("expected a failure");
+      },
+      (error: AuthError) => error,
+    );
+
+  test("a silent server is a network error, not a hang", async () => {
+    await withServer(
+      () => new Promise<Response>(() => {}),
+      async (url) => {
+        const error = await failure(request(url, {}, 100));
+        expect(error.code).toBe("network");
+      },
+    );
+  });
+
+  test("a token answer without expires_in never expires", async () => {
+    await withServer(
+      () => Response.json({ access_token: "a" }),
+      async (url) => {
+        const response = await refreshTokens({
+          config: providerConfig("mock", url),
+          clientId: "c",
+          refreshToken: "r",
+          nowMs: () => 1000,
+          fallbackScope: "s",
+        });
+        expect(response.expiresAt).toBe(0);
+      },
+    );
+  });
+
+  test("a refused refresh token is invalid_grant even when it expired", async () => {
+    await withServer(
+      () => Response.json({ error: "invalid_grant", error_description: "token expired" }, { status: 400 }),
+      async (url) => {
+        const error = await failure(
+          refreshTokens({ config: providerConfig("mock", url), clientId: "c", refreshToken: "r", nowMs: () => 0, fallbackScope: "s" }),
+        );
+        expect(error.code).toBe("invalid_grant");
+      },
+    );
+  });
+
+  test("the broker's OAuth errors keep their code", async () => {
+    await withServer(
+      () => Response.json({ error: "invalid_grant" }, { status: 400 }),
+      async (url, seen) => {
+        const error = await failure(
+          refreshTokens({
+            config: providerConfig("github"),
+            clientId: "c",
+            refreshToken: "r",
+            brokerUrl: `${url}/token`,
+            nowMs: () => 0,
+            fallbackScope: "s",
+          }),
+        );
+        expect(error.code).toBe("invalid_grant");
+        expect(seen[0]?.path).toBe("/token");
+      },
+    );
+  });
+
+  test("x and discord revocation name the client and the kind of token", async () => {
+    for (const provider of ["x", "discord"] as const) {
+      await withServer(
+        () => Response.json({}),
+        async (url, seen) => {
+          await revokeToken({
+            config: { ...providerConfig(provider), revokeUrl: `${url}/revoke` },
+            clientId: "client-1",
+            token: "rt",
+            tokenTypeHint: "refresh_token",
+          });
+          const form = new URLSearchParams(seen[0]?.body);
+          expect(form.get("client_id")).toBe("client-1");
+          expect(form.get("token_type_hint")).toBe("refresh_token");
+        },
+      );
+    }
+  });
+
+  test("facebook revocation is a DELETE that carries the access token", async () => {
+    await withServer(
+      () => Response.json({ success: true }),
+      async (url, seen) => {
+        await revokeToken({ config: { ...providerConfig("facebook"), revokeUrl: `${url}/me/permissions` }, token: "at" });
+        expect(seen[0]?.method).toBe("DELETE");
+        expect(seen[0]?.authorization).toBe("Bearer at");
+      },
+    );
+  });
+
+  test("a userinfo 5xx is server_error, and github's primary email is looked up", async () => {
+    await withServer(
+      (path) =>
+        path === "/user/emails"
+          ? Response.json([{ email: "old@example.test", primary: false, verified: true }, { email: "main@example.test", primary: true, verified: true }])
+          : new Response("down", { status: 503 }),
+      async (url) => {
+        expect((await failure(fetchUserInfo(`${url}/user`, "at"))).code).toBe("server_error");
+        expect(await fetchPrimaryEmail(`${url}/user/emails`, "at")).toBe("main@example.test");
+      },
+    );
+  });
+
+  test("discovery refuses a document for another issuer and a plain-http one", async () => {
+    await withServer(
+      () =>
+        Response.json({
+          issuer: "https://attacker.example.test",
+          authorization_endpoint: "https://attacker.example.test/a",
+          token_endpoint: "https://attacker.example.test/t",
+          jwks_uri: "https://attacker.example.test/k",
+        }),
+      async (url) => {
+        expect((await failure(discoverOidc(url))).message).toContain("issuer");
+        expect((await failure(discoverOidc("http://id.example.test"))).message).toContain("https");
+      },
+    );
+  });
+});
+
+test("the secure store finishes a save before the clear that follows it", async () => {
+  const finished: string[] = [];
+  const platform = {
+    storeSave: async () => {
+      await new Promise((done) => setTimeout(done, 20));
+      finished.push("save");
+    },
+    storeClear: async () => {
+      finished.push("clear");
+    },
+  } as unknown as Platform;
+  const store = new NativeStore(platform, "nsh-auth:session");
+  await Promise.all([store.save({} as Session), store.clear()]);
+  expect(finished).toEqual(["save", "clear"]);
 });

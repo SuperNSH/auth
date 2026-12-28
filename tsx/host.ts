@@ -40,7 +40,7 @@ export class HostStore implements SessionStore {
   }
 }
 
-export async function hostAuthorize(url: string, scheme: string, provenance?: AuthorizeProvenance): Promise<string> {
+export async function hostAuthorize(url: string, scheme: string, provenance?: AuthorizeProvenance): Promise<string | null> {
   try {
     const answer = await host.call<{ callbackUrl: string }>("auth.authorize", { url, scheme, ...provenance });
     if (typeof answer.callbackUrl !== "string" || !answer.callbackUrl) {
@@ -48,7 +48,34 @@ export async function hostAuthorize(url: string, scheme: string, provenance?: Au
     }
     return answer.callbackUrl;
   } catch (error) {
+    if (channelAbsent(error)) return null;
+    if (hostCancelled(error)) throw new AuthError("access_denied", "the sign-in was cancelled");
     throw new AuthError("no_launcher", `auth.authorize failed: ${String(error)}`);
+  }
+}
+
+export function hostCancelled(cause: unknown): boolean {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  return message === "cancelled" || message.startsWith("cancelled");
+}
+
+export async function hostStoreAnswers(key: string): Promise<boolean> {
+  try {
+    await host.call("auth.store.load", { key });
+    return true;
+  } catch (error) {
+    return !channelAbsent(error);
+  }
+}
+
+export async function hostSignOutNative(provider: NativeSignInProvider): Promise<boolean> {
+  if (!hostAvailable()) return false;
+  try {
+    await host.call("auth.nativeSignOut", { provider });
+    return true;
+  } catch (error) {
+    if (channelAbsent(error)) return false;
+    throw new AuthError("unknown", `auth.nativeSignOut failed: ${String(error)}`);
   }
 }
 
@@ -94,9 +121,17 @@ export interface NativeSignInResult {
   accessToken?: string;
   expiresAt?: number;
   nonce?: string;
+  authenticationToken?: string;
+  fullName?: string;
+  email?: string;
+  scopes?: string[];
 }
 
-export async function nativeSignIn(request: { provider: NativeSignInProvider; nonce?: string }): Promise<NativeSignInResult | null> {
+export async function nativeSignIn(request: {
+  provider: NativeSignInProvider;
+  nonce?: string;
+  scopes?: string[];
+}): Promise<NativeSignInResult | null> {
   if (!hostAvailable()) return null;
   try {
     const answer = await host.call<NativeSignInResult>("auth.nativeSignIn", request);

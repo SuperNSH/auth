@@ -5,7 +5,11 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type Work = Pin<Box<dyn Future<Output = Result<Session, AuthError>> + Send>>;
+// why: a browser's fetch future cannot be Send.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type Work = Pin<Box<dyn Future<Output = Result<Session, AuthError>>>>;
 
 enum FlightState {
     Pending(Vec<Waker>),
@@ -25,6 +29,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl RefreshFlight {
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
     pub(crate) fn start(work: Work, refresh_token: String) -> (Arc<Self>, RefreshFut) {
         let flight = Arc::new(Self {
             refresh_token,

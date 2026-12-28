@@ -2,6 +2,7 @@ package dev.nshauth.sandbox.auth
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -73,8 +74,10 @@ class AuthHostModule(private val activity: Activity) {
 
     fun handleLaunchIntent(intent: Intent?) {
         if (intent == null) return
-        intent.getStringExtra(EXTRA_PROVIDER)?.let { config = config.copy(autoStart = it) }
-        intent.getStringExtra(EXTRA_MOCK_BASE_URL)?.let { config = config.copy(mockBaseUrl = normalizeMockUrl(it)) }
+        if (activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            intent.getStringExtra(EXTRA_PROVIDER)?.let { config = config.copy(autoStart = it) }
+            intent.getStringExtra(EXTRA_MOCK_BASE_URL)?.let { config = config.copy(mockBaseUrl = normalizeMockUrl(it)) }
+        }
         completeRedirect(intent)
     }
 
@@ -171,7 +174,12 @@ class AuthHostModule(private val activity: Activity) {
                 ),
             )
             val tabsIntent =
-                if (descriptor.useCustomTab) tabManager.createTabBuilder(parsed).setShowTitle(true).build() else null
+                if (descriptor.useCustomTab) {
+                    tabManager.bind(descriptor.packageName)
+                    tabManager.createTabBuilder(parsed).setShowTitle(true).build()
+                } else {
+                    null
+                }
             activity.runOnUiThread {
                 if (pending !== awaiting) return@runOnUiThread
                 if (tabsIntent != null) {

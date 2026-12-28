@@ -2,6 +2,7 @@ use keyring_core::Error as KeyringError;
 use keyring_core::api::CredentialStoreApi;
 use keyring_core::mock;
 use nsh_auth::ProviderId;
+use nsh_auth_keyring::nsh_auth::UserInfo;
 use nsh_auth_keyring::{Backend, KeyringStore, MAX_FIELD_BYTES, Session, SessionStore};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -99,36 +100,110 @@ fn mock_store_round_trips_each_field() {
 }
 
 #[test]
-fn oversized_fields_are_rejected_before_the_store() {
+fn a_value_over_the_windows_cap_is_split_and_read_back() {
     let (keyring, mock) = mock_keyring();
+    let keyring = keyring.chunk_limit(MAX_FIELD_BYTES);
+    let access = "a".repeat(MAX_FIELD_BYTES * 3 + 7);
+    let id = "i".repeat(MAX_FIELD_BYTES + 1);
+    let long = session(&access, Some("rt-1"), Some(&id));
+    keyring.save("google", &long).unwrap();
+    assert_eq!(keyring.load("google").unwrap(), Some(long));
+    for entry in mock
+        .search(&HashMap::from([("service", "nsh-auth.test"), ("user", "")]))
+        .unwrap()
+    {
+        if let Ok(secret) = entry.get_secret() {
+            assert!(secret.len() <= MAX_FIELD_BYTES, "{} bytes", secret.len());
+        }
+    }
+
+    keyring
+        .save("google", &session("at-2", None, None))
+        .unwrap();
+    assert_eq!(
+        keyring.load("google").unwrap(),
+        Some(session("at-2", None, None))
+    );
+    keyring.clear("google").unwrap();
+    let left = mock
+        .search(&HashMap::from([("service", "nsh-auth.test"), ("user", "")]))
+        .unwrap()
+        .iter()
+        .filter(|entry| entry.get_secret().is_ok())
+        .count();
+    assert_eq!(left, 0, "no part of a long value is left behind");
+}
+
+#[test]
+fn without_a_cap_a_long_token_is_one_credential() {
+    let (keyring, mock) = mock_keyring();
+    let access = "a".repeat(MAX_FIELD_BYTES + 1);
+    keyring
+        .save("google", &session(&access, None, None))
+        .unwrap();
+    if !cfg!(windows) {
+        let entry = mock
+            .build("nsh-auth.test", "google.access_token", None)
+            .unwrap();
+        assert_eq!(entry.get_secret().unwrap().len(), MAX_FIELD_BYTES + 1);
+    }
+    assert_eq!(
+        keyring.load("google").unwrap().unwrap().access_token,
+        access
+    );
+    keyring.clear("google").unwrap();
+}
+
+#[test]
+fn the_0_5_0_layout_still_loads() {
+    let (keyring, mock) = mock_keyring();
+    let write = |user: &str, value: &str| {
+        mock.build("nsh-auth.test", user, None)
+            .unwrap()
+            .set_secret(value.as_bytes())
+            .unwrap();
+    };
+    write("google.access_token", "old-at");
+    write("google.refresh_token", "old-rt");
+    write(
+        "google.meta",
+        r#"{"provider":"google","expires_at":1767258000000,"scope":"openid email profile"}"#,
+    );
+    write("generic_oidc.access_token", "oidc-at");
+    write(
+        "generic_oidc.meta",
+        r#"{"provider":"generic_oidc","expires_at":0,"scope":"openid"}"#,
+    );
+
+    assert_eq!(
+        keyring.load("google").unwrap(),
+        Some(session("old-at", Some("old-rt"), None))
+    );
+    assert_eq!(keyring.load_user("google").unwrap(), None);
+    assert_eq!(
+        keyring.load("generic_oidc").unwrap().unwrap().provider,
+        ProviderId::GenericOidc
+    );
+}
+
+#[test]
+fn the_profile_is_stored_beside_the_tokens_and_cleared_with_them() {
+    let (keyring, _) = mock_keyring();
+    let user = UserInfo {
+        sub: "u1".to_owned(),
+        name: Some("Ada".to_owned()),
+        email: None,
+        email_verified: None,
+        picture: None,
+        raw: serde_json::json!({"sub": "u1"}),
+    };
     keyring
         .save("google", &session("at-1", None, None))
         .unwrap();
-
-    let armed = mock
-        .build("nsh-auth.test", "google.access_token", None)
-        .unwrap();
-    let cred: &mock::Cred = armed.as_any().downcast_ref().unwrap();
-    cred.set_error(KeyringError::PlatformFailure(Box::new(
-        std::io::Error::other("the OS was reached"),
-    )));
-
-    let oversized = session(&"a".repeat(MAX_FIELD_BYTES + 1), None, None);
-    let error = keyring.save("google", &oversized).unwrap_err();
-    let message = format!("{error}");
-    assert!(message.contains("2560"), "{message}");
-    assert!(message.contains("google.access_token"), "{message}");
-    assert!(!message.contains("the OS was reached"), "{message}");
-    let _ = armed.get_secret();
-    assert_eq!(
-        keyring.load("google").unwrap().unwrap().access_token,
-        "at-1"
-    );
-
-    let oversized = session("at-2", None, Some(&"i".repeat(MAX_FIELD_BYTES + 1)));
-    let error = keyring.save("google", &oversized).unwrap_err();
-    assert!(format!("{error}").contains("google.id_token"), "{error}");
+    keyring.save_user("google", Some(&user)).unwrap();
+    assert_eq!(keyring.load_user("google").unwrap(), Some(user));
     keyring.clear("google").unwrap();
+    assert_eq!(keyring.load_user("google").unwrap(), None);
 }
 
 #[test]
@@ -221,14 +296,60 @@ fn an_unreachable_store_falls_back_visibly_to_the_file() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[cfg(target_os = "linux")]
 #[test]
-fn new_on_an_unsupported_platform_is_a_clear_error() {
-    let error = KeyringStore::new().unwrap_err();
-    assert!(
-        format!("{error}").contains("no OS keyring backend"),
-        "{error}"
+fn without_a_secret_service_the_file_fallback_takes_over() {
+    if std::env::var("NSH_AUTH_NO_SECRET_SERVICE").is_err() {
+        eprintln!("skipping: CI sets NSH_AUTH_NO_SECRET_SERVICE where no daemon runs");
+        return;
+    }
+    let dir = temp_dir("no-daemon");
+    let keyring = KeyringStore::with_service_and_fallback("nsh-auth.test", &dir).unwrap();
+    assert_eq!(keyring.backend(), Backend::FileFallback);
+    keyring
+        .save("google", &session("at-1", Some("rt-1"), None))
+        .unwrap();
+    assert_eq!(
+        keyring.load("google").unwrap(),
+        Some(session("at-1", Some("rt-1"), None))
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_probe_that_cannot_reach_the_daemon_falls_back() {
+    let (_, mock) = mock_keyring();
+    let dir = temp_dir("probe-connection");
+    mock.build("nsh-auth.test", "keyring-probe", None)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<mock::Cred>()
+        .unwrap()
+        .set_error(KeyringError::PlatformFailure(Box::new(
+            secret_service::Error::Zbus(zbus::Error::Failure("no such service".to_owned())),
+        )));
+    let keyring =
+        KeyringStore::with_store_and_fallback("nsh-auth.test", mock.clone(), &dir).unwrap();
+    assert_eq!(keyring.backend(), Backend::FileFallback);
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[test]
+fn the_real_os_store_round_trips_a_long_session() {
+    if std::env::var("NSH_AUTH_KEYRING_REAL").is_err() {
+        eprintln!("skipping: set NSH_AUTH_KEYRING_REAL=1 to exercise the real OS store");
+        return;
+    }
+    let service = format!("nsh-auth.keyring-test.{}", std::process::id());
+    let keyring = KeyringStore::with_service(&service).unwrap();
+    assert_eq!(keyring.backend(), Backend::OsKeyring);
+    let long = session(&"a".repeat(MAX_FIELD_BYTES * 2 + 5), Some("rt-1"), None);
+    keyring.save("google", &long).unwrap();
+    let again = KeyringStore::with_service(&service).unwrap();
+    assert_eq!(again.load("google").unwrap(), Some(long));
+    keyring.clear("google").unwrap();
+    assert_eq!(again.load("google").unwrap(), None);
 }
 
 #[cfg(target_os = "macos")]
@@ -282,9 +403,9 @@ fn real_keychain_round_trips_each_field_and_cleans_up() {
         Some(session("at-2", None, None))
     );
 
-    let oversized = session(&"a".repeat(MAX_FIELD_BYTES + 1), None, None);
-    let error = keyring.save("google", &oversized).unwrap_err();
-    assert!(format!("{error}").contains("2560"), "{error}");
+    let long = session(&"a".repeat(MAX_FIELD_BYTES * 2), None, None);
+    keyring.save("google", &long).unwrap();
+    assert_eq!(keyring.load("google").unwrap(), Some(long));
 
     keyring.clear("google").unwrap();
     assert_eq!(keyring.load("google").unwrap(), None);

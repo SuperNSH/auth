@@ -59,7 +59,7 @@ jobs:
           targets: ${{ runner.os == 'macOS' && 'aarch64-apple-ios,aarch64-apple-ios-sim' || '' }}
       - name: Install Linux packages
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES gnome-keyring
       - name: Place the nsh-http sibling the desktop transport wraps
         if: runner.os == 'macOS'
         run: git clone --quiet https://github.com/SuperNSH/http.git "$GITHUB_WORKSPACE/../http"
@@ -75,8 +75,23 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/master' }}
           pr-comment: false
       - run: cargo clippy -p nsh-auth -p nsh-auth-keyring --all-targets --all-features -- -D warnings
-      - name: Test
+      - name: Test against the real Keychain or Credential Manager
+        if: runner.os != 'Linux'
+        env:
+          NSH_AUTH_KEYRING_REAL: "1"
         run: cargo test -p nsh-auth -p nsh-auth-keyring --all-features --no-fail-fast
+      - name: Test against a real Secret Service
+        if: runner.os == 'Linux'
+        env:
+          NSH_AUTH_KEYRING_REAL: "1"
+        run: |
+          dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo test -p nsh-auth -p nsh-auth-keyring --all-features --no-fail-fast'
+      - name: Test the file fallback where no Secret Service answers
+        if: runner.os == 'Linux'
+        env:
+          NSH_AUTH_NO_SECRET_SERVICE: "1"
+          DBUS_SESSION_BUS_ADDRESS: unix:path=/nonexistent
+        run: cargo test -p nsh-auth-keyring --test keyring
       - name: The Rust example, checked and tested
         working-directory: examples/rust-app
         run: |
@@ -94,6 +109,13 @@ jobs:
       - name: Check for iOS
         if: runner.os == 'macOS'
         run: cargo clippy -p nsh-auth --target aarch64-apple-ios --target aarch64-apple-ios-sim --all-features -- -D warnings
+      - name: Test the Keychain in an iOS simulator
+        if: runner.os == 'macOS'
+        run: |
+          udid="$(python3 tools/ci/create-simulator.py)"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid"
+          sh tools/ios-test/run.sh "$udid"
 
   package:
     runs-on: ubuntu-latest
@@ -151,9 +173,28 @@ jobs:
         run: |
           bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           echo "CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android24-clang++" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--target=aarch64-linux-android24 --sysroot=${bin%/bin}/sysroot" >> "$GITHUB_ENV"
           echo "AR_aarch64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
       - run: cargo clippy -p nsh-auth --target ${{ matrix.target }} --all-features -- -D warnings
+      - name: Find the wasm-bindgen version the tests need
+        id: wasm-bindgen
+        if: matrix.target == 'wasm32-unknown-unknown'
+        run: |
+          version="$(cargo metadata --format-version 1 | jq -er '[.packages[] | select(.name == "wasm-bindgen") | .version] | first')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install the wasm-bindgen test runner
+        if: matrix.target == 'wasm32-unknown-unknown'
+        uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+      - name: Test in a headless Chrome
+        if: matrix.target == 'wasm32-unknown-unknown'
+        run: |
+          export CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver"
+          export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner
+          cargo test -p nsh-auth --target wasm32-unknown-unknown --test web
 
   typescript:
     runs-on: ubuntu-latest
@@ -187,8 +228,9 @@ jobs:
         working-directory: examples/tsx-app
         run: |
           nsh check
+          set -o pipefail
           nsh build 2>&1 | tee build.log
-          ! grep -i warn build.log | grep -v 'without a doc comment'
+          if grep -i warn build.log | grep -v 'without a doc comment'; then exit 1; fi
           nsh test
           bun test
       - name: Mock provider suite
@@ -202,6 +244,137 @@ jobs:
         run: bun test
       - name: No-secrets scan
         run: node tools/check-no-secrets.mjs
+
+  android-e2e-package:
+    name: android e2e package
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: x86_64-linux-android
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029
+        with:
+          version: v2.5.1
+          cache-dir: ${{ runner.temp }}/kache
+          manifest-key: e2e-android
+          cache-key-prefix: kache-e2e-android
+          max-size: 2GiB
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          pr-comment: false
+      - run: tools/e2e/package.sh android "$RUNNER_TEMP/e2e"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: e2e-apk
+          path: ${{ runner.temp }}/e2e/package/*.apk
+          if-no-files-found: error
+
+  android-e2e:
+    name: android emulator (API ${{ matrix.api }})
+    needs: android-e2e-package
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 35]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: e2e-apk
+          path: apk
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          script: bash tools/e2e/android.sh "$(ls apk/*.apk)"
+
+  packaged-e2e:
+    name: packaged app (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: linux }
+          - { os: windows-latest, target: windows }
+          - { os: macos-latest, target: macos }
+          - { os: macos-latest, target: ios-simulator }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target == 'ios-simulator' && 'aarch64-apple-ios-sim' || '' }}
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES gnome-keyring xvfb xdg-utils mesa-vulkan-drivers
+      - name: Install NSH
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install NSH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029
+        with:
+          version: v2.5.1
+          cache-dir: ${{ runner.temp }}/kache
+          manifest-key: e2e-${{ matrix.target }}
+          cache-key-prefix: kache-e2e-${{ matrix.target }}
+          max-size: 2GiB
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          pr-comment: false
+      - run: tools/e2e/package.sh ${{ matrix.target }} "$RUNNER_TEMP/e2e"
+      - name: Sign in, restart, refresh and sign out
+        if: matrix.target == 'linux'
+        run: |
+          mkdir -p "$HOME/.local/share/applications" "$RUNNER_TEMP/app"
+          printf '[Desktop Entry]\nType=Application\nName=e2e browser\nExec=true %%u\nMimeType=x-scheme-handler/http;x-scheme-handler/https;\n' > "$HOME/.local/share/applications/e2e-browser.desktop"
+          xdg-mime default e2e-browser.desktop x-scheme-handler/http
+          tar -xzf "$RUNNER_TEMP"/e2e/package/*.tar.gz -C "$RUNNER_TEMP/app"
+          app="$(find "$RUNNER_TEMP/app" -type f -perm -u+x ! -name '*.so*' ! -name '*.sh' | head -n 1)"
+          dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets > /dev/null && xvfb-run -a tools/e2e/desktop.sh linux "$1"' sh "$app"
+      - name: Sign in, restart, refresh and sign out
+        if: matrix.target == 'windows'
+        run: |
+          app="$(find "$(cygpath -u "$RUNNER_TEMP")/e2e/package" -type f -name '*.exe' | head -n 1)"
+          tools/e2e/desktop.sh windows "$app"
+      - name: Sign in, restart, refresh and sign out
+        if: matrix.target == 'macos'
+        run: |
+          app="$(find "$RUNNER_TEMP"/e2e/package/*.app/Contents/MacOS -type f | head -n 1)"
+          tools/e2e/desktop.sh macos "$app"
+      - name: Store in the Keychain and present the sign-in sheet
+        if: matrix.target == 'ios-simulator'
+        run: |
+          udid="$(python3 tools/ci/create-simulator.py)"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid"
+          tools/e2e/ios.sh "$udid" "$(ls -d "$RUNNER_TEMP"/e2e/package/*.app)"
 
   demo-check:
     name: demo gates
@@ -224,8 +397,9 @@ jobs:
         working-directory: examples/demo
         run: |
           nsh check
+          set -o pipefail
           nsh build 2>&1 | tee build.log
-          ! grep -i warn build.log | grep -v 'without a doc comment'
+          if grep -i warn build.log | grep -v 'without a doc comment'; then exit 1; fi
           nsh test
 
   smoke:
@@ -402,7 +576,7 @@ jobs:
 
   publish:
     name: publish the latest build
-    needs: [format, rust, package, cross-check, typescript, demo, demo-check, smoke]
+    needs: [format, rust, package, cross-check, typescript, android-e2e, packaged-e2e, demo, demo-check, smoke]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -458,7 +632,7 @@ jobs:
 
   pages:
     name: deploy the web demo to Pages
-    needs: [format, rust, package, cross-check, typescript, demo, demo-check, smoke]
+    needs: [format, rust, package, cross-check, typescript, android-e2e, packaged-e2e, demo, demo-check, smoke]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15

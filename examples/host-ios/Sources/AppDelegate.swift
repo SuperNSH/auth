@@ -60,7 +60,10 @@ final class HostViewController: UIViewController {
         view.addSubview(status)
 
         app.translatesAutoresizingMaskIntoConstraints = false
-        app.onError = { [weak self] message in self?.status.text = "nsh error: \(message)" }
+        app.onError = { [weak self] message in
+            NSLog("nsh error: %@", message)
+            self?.status.text = "nsh error: \(message)"
+        }
         view.addSubview(app)
 
         NSLayoutConstraint.activate([

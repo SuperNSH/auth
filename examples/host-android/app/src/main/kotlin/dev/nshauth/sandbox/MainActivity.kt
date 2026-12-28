@@ -59,9 +59,19 @@ class MainActivity : Activity() {
         nsh.handle("auth.nativeSignIn") { data, reply ->
             val provider = requireString(data, "provider", "auth.nativeSignIn")
             val nonce = optionalString(data, "nonce")
-            signIn.nativeSignIn(provider, nonce) { result ->
+            val scopes = ((data as? Map<*, *>)?.get("scopes") as? List<*>)?.filterIsInstance<String>().orEmpty()
+            signIn.nativeSignIn(provider, nonce, scopes) { result ->
                 result.fold(
                     onSuccess = { reply.resolve(it) },
+                    onFailure = { reply.reject(it.message ?: "error") },
+                )
+            }
+        }
+        nsh.handle("auth.nativeSignOut") { data, reply ->
+            val provider = requireString(data, "provider", "auth.nativeSignOut")
+            signIn.nativeSignOut(provider) { result ->
+                result.fold(
+                    onSuccess = { reply.resolve(emptyMap<String, String>()) },
                     onFailure = { reply.reject(it.message ?: "error") },
                 )
             }
@@ -133,6 +143,6 @@ class MainActivity : Activity() {
     private companion object {
         const val TAG = "host-android"
         const val HOST_GRANT =
-            """{ "host": ["auth.authorize", "auth.pendingAuthorize", "auth.store.save", "auth.store.load", "auth.store.clear", "auth.config", "auth.nativeSignIn"], "network": { "hosts": ["127.0.0.1", "localhost", "10.0.2.2"] } }"""
+            """{ "host": ["auth.authorize", "auth.pendingAuthorize", "auth.store.save", "auth.store.load", "auth.store.clear", "auth.config", "auth.nativeSignIn", "auth.nativeSignOut"], "network": { "hosts": ["127.0.0.1", "localhost", "10.0.2.2"] } }"""
     }
 }

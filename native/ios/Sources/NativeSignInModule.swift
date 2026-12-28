@@ -1,3 +1,4 @@
+import AppTrackingTransparency
 import AuthenticationServices
 import FacebookCore
 import Foundation
@@ -19,6 +20,9 @@ final class NativeSignInModule: NSObject {
         app.handle("auth.nativeSignIn") { [weak self] data, reply in
             self?.nativeSignIn(data: data, reply: reply)
         }
+        app.handle("auth.nativeSignOut") { [weak self] data, reply in
+            self?.nativeSignOut(data: data, reply: reply)
+        }
     }
 
     private func nativeSignIn(data: Any?, reply: NshHostReply) {
@@ -26,30 +30,56 @@ final class NativeSignInModule: NSObject {
             reply.reject("auth.nativeSignIn expects {provider: \"google\"|\"apple\"|\"facebook\"}")
             return
         }
-        let nonce = args["nonce"] as? String
+        guard let nonce = args["nonce"] as? String, !nonce.isEmpty else {
+            reply.reject("auth.nativeSignIn expects {nonce} (the raw nonce from the core)")
+            return
+        }
+        let scopes = args["scopes"] as? [String]
         switch provider {
-        case "google": google(reply: reply)
+        case "google": google(nonce: nonce, scopes: scopes, reply: reply)
         case "apple": apple(nonce: nonce, reply: reply)
-        case "facebook": facebook(reply: reply)
+        case "facebook": facebook(nonce: nonce, scopes: scopes, reply: reply)
         default: reply.reject("auth.nativeSignIn: unknown provider \(provider)")
         }
     }
 
-    private func google(reply: NshHostReply) {
+    private func nativeSignOut(data: Any?, reply: NshHostReply) {
+        guard let provider = (data as? [String: Any])?["provider"] as? String else {
+            reply.reject("auth.nativeSignOut expects {provider: \"google\"|\"apple\"|\"facebook\"}")
+            return
+        }
+        switch provider {
+        case "google": GIDSignIn.sharedInstance.signOut()
+        case "facebook": LoginManager().logOut()
+        case "apple": break
+        default:
+            reply.reject("auth.nativeSignOut: unknown provider \(provider)")
+            return
+        }
+        reply.resolve(["ok": true])
+    }
+
+    private func google(nonce: String, scopes: [String]?, reply: NshHostReply) {
         let info = Bundle.main.infoDictionary ?? [:]
         guard let clientID = info["GIDClientID"] as? String, !clientID.isEmpty else {
             reply.reject("auth.nativeSignIn google: GIDClientID missing from Info.plist")
             return
         }
+        let serverClientID = (info["GIDServerClientID"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         GIDSignIn.sharedInstance.configuration = GIDConfiguration(
             clientID: clientID,
-            serverClientID: info["GIDServerClientID"] as? String
+            serverClientID: serverClientID
         )
         guard let presenting = Self.presentingViewController(from: anchorView) else {
             reply.reject("auth.nativeSignIn google: no view controller to present from")
             return
         }
-        GIDSignIn.sharedInstance.signIn(withPresenting: presenting) { result, error in
+        GIDSignIn.sharedInstance.signIn(
+            withPresenting: presenting,
+            hint: nil,
+            additionalScopes: scopes,
+            nonce: nonce
+        ) { result, error in
             if let error {
                 if Self.isGoogleCancel(error) {
                     reply.reject("cancelled")
@@ -58,11 +88,21 @@ final class NativeSignInModule: NSObject {
                 }
                 return
             }
-            guard let code = result?.serverAuthCode else {
-                reply.reject("google sign-in returned no serverAuthCode")
+            guard let result, let idToken = result.user.idToken?.tokenString else {
+                reply.reject("google sign-in returned no id token")
                 return
             }
-            reply.resolve(["provider": "google", "serverAuthCode": code])
+            let grantedScopes: [String] = result.user.grantedScopes ?? scopes ?? []
+            var payload: [String: Any] = [
+                "provider": "google",
+                "idToken": idToken,
+                "nonce": nonce,
+                "scopes": grantedScopes,
+            ]
+            if let code = result.serverAuthCode {
+                payload["serverAuthCode"] = code
+            }
+            reply.resolve(payload)
         }
     }
 
@@ -72,11 +112,7 @@ final class NativeSignInModule: NSObject {
             && nsError.code == GIDSignInError.Code.canceled.rawValue
     }
 
-    private func apple(nonce: String?, reply: NshHostReply) {
-        guard let nonce, !nonce.isEmpty else {
-            reply.reject("auth.nativeSignIn apple expects {nonce} (the raw nonce from the core)")
-            return
-        }
+    private func apple(nonce: String, reply: NshHostReply) {
         appleFlow?.supersede()
         appleFlow = nil
         let request = ASAuthorizationAppleIDProvider().createRequest()
@@ -96,17 +132,21 @@ final class NativeSignInModule: NSObject {
         flow.start()
     }
 
-    private func facebook(reply: NshHostReply) {
+    private func facebook(nonce: String, scopes: [String]?, reply: NshHostReply) {
         guard Settings.shared.appID?.isEmpty == false,
             Settings.shared.clientToken?.isEmpty == false
         else {
             reply.reject("auth.nativeSignIn facebook: FacebookAppID/FacebookClientToken missing — the host app must carry them in Info.plist and initialize the Facebook SDK at launch")
             return
         }
+        let permissions = AuthSignInMath.facebookPermissions(scopes)
+        let tracking: LoginTracking =
+            ATTrackingManager.trackingAuthorizationStatus == .authorized ? .enabled : .limited
         guard
             let configuration = LoginConfiguration(
-                permissions: ["public_profile", "email"],
-                tracking: .enabled,
+                permissions: permissions,
+                tracking: tracking,
+                nonce: nonce,
                 messengerPageId: nil,
                 authType: nil,
                 appSwitch: .disabled
@@ -121,7 +161,7 @@ final class NativeSignInModule: NSObject {
         }
         facebookFlow?.supersede()
         facebookFlow = nil
-        let flow = FacebookSignInFlow(reply: reply)
+        let flow = FacebookSignInFlow(rawNonce: nonce, permissions: permissions, reply: reply)
         facebookFlow = flow
         flow.onFinish = { [weak self, weak flow] in
             guard let self, let flow else { return }
@@ -189,12 +229,19 @@ private final class AppleSignInFlow: NSObject, NativeSignInFlow,
                 reply.reject("apple sign-in returned no identityToken or authorizationCode")
                 return
             }
-            reply.resolve([
+            var payload: [String: Any] = [
                 "provider": "apple",
                 "identityToken": String(decoding: tokenData, as: UTF8.self),
                 "authorizationCode": String(decoding: codeData, as: UTF8.self),
                 "nonce": rawNonce,
-            ])
+            ]
+            if let fullName = AuthSignInMath.appleFullName(credential.fullName) {
+                payload["fullName"] = fullName
+            }
+            if let email = credential.email, !email.isEmpty {
+                payload["email"] = email
+            }
+            reply.resolve(payload)
         }
     }
 
@@ -226,11 +273,15 @@ private final class AppleSignInFlow: NSObject, NativeSignInFlow,
 @MainActor
 private final class FacebookSignInFlow: NativeSignInFlow {
     var onFinish: (() -> Void)?
+    private let rawNonce: String
+    private let permissions: [String]
     private let reply: NshHostReply
     private let manager = LoginManager()
     private var settled = false
 
-    init(reply: NshHostReply) {
+    init(rawNonce: String, permissions: [String], reply: NshHostReply) {
+        self.rawNonce = rawNonce
+        self.permissions = permissions
         self.reply = reply
     }
 
@@ -242,15 +293,23 @@ private final class FacebookSignInFlow: NativeSignInFlow {
                 self.settleReply { $0.reject("cancelled") }
             case .failed(let error):
                 self.settleReply { $0.reject(error.localizedDescription) }
-            case .success(_, _, let token):
+            case .success(let granted, _, let token):
                 self.settleReply { reply in
-                    guard let tokenString = token?.tokenString else {
-                        reply.reject("facebook login returned no access token")
+                    var payload: [String: Any] = [
+                        "provider": "facebook",
+                        "scopes": granted.isEmpty ? self.permissions : granted.map(\.name).sorted(),
+                    ]
+                    if let tokenString = token?.tokenString {
+                        payload["accessToken"] = tokenString
+                        if let expiresAt = token?.expirationDate {
+                            payload["expiresAt"] = AuthSignInMath.facebookExpiresAt(expiresAt)
+                        }
+                    } else if let tokenString = AuthenticationToken.current?.tokenString {
+                        payload["authenticationToken"] = tokenString
+                        payload["nonce"] = self.rawNonce
+                    } else {
+                        reply.reject("facebook login returned no access token or authentication token")
                         return
-                    }
-                    var payload: [String: Any] = ["provider": "facebook", "accessToken": tokenString]
-                    if let expiresAt = token?.expirationDate {
-                        payload["expiresAt"] = AuthSignInMath.facebookExpiresAt(expiresAt)
                     }
                     reply.resolve(payload)
                 }

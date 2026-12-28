@@ -12,8 +12,8 @@ answers its `host` channel:
   filter in `app/src/main/AndroidManifest.xml`. With no browser installed it
   rejects up front instead of launching into nothing.
 - `auth.nativeSignIn` runs the native SDK flows: Google through Credential
-  Manager (a bottom sheet owned by Play services; our sandbox web client id
-  makes Google itself reject inside that sheet, which surfaces as the reject
+  Manager's Sign in with Google button flow (a dialog owned by Play services; our
+  sandbox web client id makes Google itself reject inside it, which surfaces as the reject
   message) and Facebook through `facebook-login` (its own login dialog; the
   result returns through `onActivityResult`, not the redirect scheme). The
   manifest needs the two `com.facebook.sdk.*` meta-data entries and the
@@ -24,6 +24,8 @@ answers its `host` channel:
   Google config could never pass the core's `aud` check against a hard-coded
   sandbox value. A native flow killed mid-dialog leaves nothing pending - the
   SDKs own their state; call again.
+- `auth.nativeSignOut` clears the Credential Manager state (google) or logs out
+  of the Facebook SDK (facebook).
 - `auth.pendingAuthorize` reports (or with `{clear: true}` consumes) an
   authorize flow parked by a process death, including the callback when its
   redirect arrived after a cold start.
@@ -31,7 +33,8 @@ answers its `host` channel:
   key (StrongBox where the hardware offers it, unusable while the device is
   locked); ciphertext lands in the app-private file `nsh-auth-store.json`.
 - `auth.config` reports the launch configuration: `mockBaseUrl` and `autoStart`
-  (the `provider` launch intent extra).
+  (the `provider` launch intent extra). Both come from intent extras that only
+  debuggable builds read, because the activity is exported.
 
 The native module itself lives in `native/android/` and is compiled into this
 app via a `kotlin.srcDir` entry in `app/build.gradle.kts` (AGP 9's built-in
@@ -187,11 +190,11 @@ with `ERR_ACCESS_DENIED`:
 The host grants a ceiling of its own (`setGrantedCapabilities` in
 `MainActivity.kt`): a call must be both declared by the bundle and allowed by
 the host, so the host grant mirrors the demo's names (`auth.*` covers all of
-the below; `auth.nativeSignIn` is named explicitly) and adds the mock network
+the below; `auth.nativeSignIn` and `auth.nativeSignOut` are named explicitly) and adds the mock network
 hosts its token exchange fetches need:
 
 ```json
-{ "host": ["auth.authorize", "auth.pendingAuthorize", "auth.store.save", "auth.store.load", "auth.store.clear", "auth.config", "auth.nativeSignIn"], "network": { "hosts": ["127.0.0.1", "localhost", "10.0.2.2"] } }
+{ "host": ["auth.authorize", "auth.pendingAuthorize", "auth.store.save", "auth.store.load", "auth.store.clear", "auth.config", "auth.nativeSignIn", "auth.nativeSignOut"], "network": { "hosts": ["127.0.0.1", "localhost", "10.0.2.2"] } }
 ```
 
 Keep the two lists in sync; a host that grants less than the bundle declares
@@ -205,7 +208,8 @@ denies the call with `not granted` even though the app declared it.
 | `auth.store.load` | `{key}` | `{value: string \| null}` | reject with the storage error |
 | `auth.store.clear` | `{key?}` - no key wipes everything | `{}` | reject with the storage error |
 | `auth.config` | `{}` | `{mockBaseUrl?, autoStart?}` - keys absent when unset | - |
-| `auth.nativeSignIn` | `{provider: "google" \| "facebook", nonce?}` - `nonce` is the RAW nonce from the core | `{provider: "google", idToken, nonce?}` or `{provider: "facebook", accessToken, expiresAt?}` | reject `cancelled` (user cancelled), `cancelled: superseded by a new nativeSignIn call`, `cancelled: host destroyed`, or the SDK's own error message (Google's `GetCredentialException` message - with the sandbox client id that is Google's own rejection from inside its sheet; Facebook's `FacebookException` message); google without the `nsh.auth.server-client-id` manifest meta-data rejects with a configuration error (no sandbox fallback); unknown provider name rejects with an argument error |
+| `auth.nativeSignIn` | `{provider: "google" \| "facebook", nonce?, scopes?: string[]}` - `nonce` is the RAW nonce from the core | `{provider: "google", idToken, scopes, nonce?}` or `{provider: "facebook", accessToken, expiresAt, scopes}` | reject `cancelled` (user cancelled), `cancelled: superseded by a new nativeSignIn call`, `cancelled: host destroyed`, or the SDK's own error message (Google's `GetCredentialException` message - with the sandbox client id that is Google's own rejection from inside its sheet; Facebook's `FacebookException` message); google without the `nsh.auth.server-client-id` manifest meta-data rejects with a configuration error (no sandbox fallback); unknown provider name rejects with an argument error |
+| `auth.nativeSignOut` | `{provider: "google" \| "apple" \| "facebook"}` | `{}` | reject with the SDK's error message; unknown provider name rejects |
 
 Manifest additions for Facebook (fake sandbox values; without them
 facebook-login 19.0.1 does not crash - its `FacebookInitProvider` catches and

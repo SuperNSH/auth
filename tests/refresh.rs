@@ -154,7 +154,8 @@ async fn refresh_without_a_session_or_token_fails_cleanly() {
     };
     setup.auth.session.set(Some(session));
     let error = setup.auth.refresh().await.expect_err("no refresh token");
-    assert!(matches!(error, AuthError::Unknown(message) if message.contains("refresh token")));
+    assert_eq!(error, AuthError::InvalidGrant);
+    assert!(setup.auth.session.get_untracked().is_some());
 }
 
 async fn re_sign_in(setup: &common::Setup, access_token: &str, refresh_token: &str) -> Session {

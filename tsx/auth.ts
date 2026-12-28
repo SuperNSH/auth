@@ -1,29 +1,47 @@
 import { openUrl, signal, untracked, UrlScheme } from "nsh";
 import { buildAuthorizeUrl } from "./authorize";
-import { parseCallback } from "./callback";
+import { parseCallback, type CallbackResult } from "./callback";
+import { discoverOidc } from "./discovery";
 import { AuthError } from "./errors";
 import {
   clearPendingAuthorize,
   hostAuthorize,
   hostAvailable,
+  hostCancelled,
+  hostSignOutNative,
   HostStore,
+  hostStoreAnswers,
   loadPendingAuthorize,
   nativeSignIn,
   type NativeSignInProvider,
   type NativeSignInResult,
   type PendingAuthorize,
 } from "./host";
-import { verifyIdToken } from "./jwks";
+import { decodeJwt, verifyIdToken } from "./jwks";
 import { codeChallengeS256, createCodeVerifier, createNonce, createState, sha256Hex } from "./pkce";
+import { nativePlatform, platformError, type Platform } from "./platform";
 import { DEFAULT_MOCK_BASE_URL, providerConfig, type ProviderConfig, type ProviderId } from "./providers";
-import { MemoryStore } from "./store";
+import { LazyStore, MemoryStore, NativeStore } from "./store";
 import { sessionExpired, type Auth, type AuthConfig, type AuthStatus, type Session, type SessionStore, type UserInfo } from "./types";
 import { exchangeCode, refreshTokens, revokeToken } from "./tokens";
-import { fetchUserInfo, mapUserInfo } from "./userinfo";
+import { fetchPrimaryEmail, fetchUserInfo, mapUserInfo } from "./userinfo";
 
 const SESSION_KEY = "nsh-auth:session";
+const DEFAULT_TIMEOUT_MS = 600_000;
+const FACEBOOK_LIMITED_JWKS = "https://limited.facebook.com/.well-known/oauth/openid/jwks/";
 
 const NATIVE_SIGN_IN_PROVIDERS: ReadonlySet<string> = new Set(["google", "apple", "facebook"]);
+const SYSTEM_SHEETS: ReadonlySet<string> = new Set(["ios", "macos", "android", "web"]);
+
+type StoredSession = Session & { user?: UserInfo };
+
+interface Settings {
+  clientId: string;
+  redirectUri: string;
+  returnUri?: string;
+  brokerUrl?: string;
+  ownBroker: boolean;
+}
 
 interface Pending {
   provider: ProviderId;
@@ -31,6 +49,18 @@ interface Pending {
   nonce?: string;
   verifier?: string;
   scopes: string;
+  redirectUri: string;
+  target: string;
+  relayed: boolean;
+}
+
+interface Attempt {
+  restoreStatus: AuthStatus;
+  restoreError: AuthError | null;
+  pending: Pending | null;
+  consumed: boolean;
+  done: boolean;
+  cleanup: (() => void)[];
   resolve: () => void;
   reject: (error: AuthError) => void;
 }
@@ -38,87 +68,142 @@ interface Pending {
 export function createAuth(config: AuthConfig): Auth {
   const clock = config.clock ?? { nowMs: () => Date.now() };
   const mockBaseUrl = config.mockBaseUrl ?? DEFAULT_MOCK_BASE_URL;
+  const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const platform: Platform = config.platform ?? nativePlatform();
   const mode = config.storage ?? "auto";
   const store: SessionStore =
     mode === "memory"
       ? new MemoryStore()
       : mode === "host"
         ? new HostStore(SESSION_KEY)
-        : hostAvailable()
-          ? new HostStore(SESSION_KEY)
-          : new MemoryStore();
+        : mode === "native"
+          ? new NativeStore(platform, SESSION_KEY)
+          : new LazyStore(pickStore);
 
   const session = signal<Session | null>(null);
   const user = signal<UserInfo | null>(null);
   const status = signal<AuthStatus>("idle");
   const error = signal<AuthError | null>(null);
 
-  let pending: Pending | null = null;
+  let attempt: Attempt | null = null;
   let refreshing: Promise<void> | null = null;
-  let stopLinkListener: (() => void) | null = null;
   let generation = 0;
+  let sessionGeneration = 0;
+  let signOuts = 0;
+  let discovered: Promise<ProviderConfig> | null = null;
 
   void (async () => {
-    try {
-      const stored = await store.load();
-      if (stored && !sessionExpired(stored, clock.nowMs())) {
-        session.set(stored);
-        status.set("authenticated");
-      } else if (stored) {
-        await store.clear();
-      }
-    } catch {
-    }
+    await restore();
     await resumeParkedAuthorize();
   })();
 
-  function redirectScheme(): string {
-    return config.redirectUri.slice(0, config.redirectUri.indexOf("://"));
+  async function pickStore(): Promise<SessionStore> {
+    if (hostAvailable() && (await hostStoreAnswers(SESSION_KEY))) return new HostStore(SESSION_KEY);
+    try {
+      if (await platform.storeAvailable()) return new NativeStore(platform, SESSION_KEY);
+    } catch {
+    }
+    return new MemoryStore();
   }
 
-  function beginSignIn(): { restoreStatus: AuthStatus; restoreError: AuthError | null } {
-    const restoreStatus = status();
-    const restoreError = error();
+  function settingsFor(provider: ProviderId): Settings {
+    const own = config.providers?.[provider];
+    return {
+      clientId: own?.clientId ?? config.clientId,
+      redirectUri: own?.redirectUri ?? config.redirectUri,
+      returnUri: own?.returnUri ?? config.returnUri,
+      brokerUrl: own?.brokerUrl ?? config.brokerUrl,
+      ownBroker: own?.brokerUrl !== undefined,
+    };
+  }
+
+  function providerInfo(provider: ProviderId): ProviderConfig | Promise<ProviderConfig> {
+    if (provider === "oidc" && config.oidc) {
+      discovered ??= discoverOidc(config.oidc.issuer).catch((cause: unknown) => {
+        discovered = null;
+        throw cause;
+      });
+      return discovered;
+    }
+    return providerConfig(provider, mockBaseUrl);
+  }
+
+  function throughBroker(info: ProviderConfig, settings: Settings): ProviderConfig {
+    const relayed = settings.returnUri !== undefined;
+    const configured = settings.brokerUrl !== undefined && (settings.ownBroker || relayed);
+    return configured ? { ...info, needsBroker: true } : info;
+  }
+
+  function close(closing: Attempt): void {
+    closing.done = true;
+    for (const release of closing.cleanup.splice(0)) release();
+  }
+
+  function fail(failed: Attempt, cause: AuthError, restorePrevious = false): void {
+    if (failed.done) return;
+    if (attempt !== failed) {
+      failed.reject(cause);
+      return;
+    }
+    attempt = null;
+    if (restorePrevious) {
+      status.set(failed.restoreStatus);
+      error.set(failed.restoreError);
+    } else {
+      status.set("error");
+      error.set(cause);
+    }
+    failed.reject(cause);
+  }
+
+  function start(run: (current: Attempt) => Promise<void>): Promise<void> {
+    const previous = attempt;
+    const restoreStatus = previous ? previous.restoreStatus : status() === "refreshing" ? "authenticated" : status();
+    const restoreError = previous ? previous.restoreError : error();
+    generation += 1;
+    let current!: Attempt;
+    const promise = new Promise<void>((resolve, reject) => {
+      current = {
+        restoreStatus,
+        restoreError,
+        pending: null,
+        consumed: false,
+        done: false,
+        cleanup: [],
+        resolve: () => {
+          close(current);
+          resolve();
+        },
+        reject: (cause) => {
+          close(current);
+          reject(cause);
+        },
+      };
+    });
+    attempt = current;
     error.set(null);
     status.set("authorizing");
-    const previous = pending;
-    pending = null;
-    stopLinkListener?.();
-    generation += 1;
-    previous?.reject(new AuthError("unknown", "superseded by a new sign-in"));
-    return { restoreStatus, restoreError };
+    if (previous) {
+      platform.cancel();
+      previous.reject(new AuthError("unknown", "superseded by a new sign-in"));
+    }
+    const timer = setTimeout(() => {
+      if (attempt !== current) return;
+      platform.cancel();
+      fail(current, new AuthError("timeout", "the sign-in was not finished in time"));
+    }, timeoutMs);
+    current.cleanup.push(() => clearTimeout(timer));
+    run(current).catch((cause: unknown) => fail(current, platformError(cause)));
+    return promise;
   }
 
   async function signIn(provider: ProviderId): Promise<void> {
-    const restore = beginSignIn();
-    const epoch = generation;
-    if (hostAvailable() && NATIVE_SIGN_IN_PROVIDERS.has(provider)) {
-      const outcome = await runNativeSignIn(provider as NativeSignInProvider, restore);
-      if (outcome === "done") return;
-      if (generation !== epoch) return;
-    }
-    return browserSignIn(provider);
-  }
-
-  async function browserSignIn(provider: ProviderId): Promise<void> {
-    const providerInfo = providerConfig(provider, mockBaseUrl);
-    const verifier = createCodeVerifier();
-    const state = createState();
-    const nonce = createNonce();
-    const scopes = config.scopes?.[provider] ?? providerInfo.defaultScopes;
-    const url = buildAuthorizeUrl({
-      provider: providerInfo,
-      clientId: config.clientId,
-      redirectUri: config.redirectUri,
-      scopes,
-      codeChallenge: providerInfo.usePkce ? await codeChallengeS256(verifier) : undefined,
-      state,
-      nonce: providerInfo.wantsNonce ? nonce : undefined,
-    });
-    config.onAuthorizeUrl?.(url);
-    return new Promise<void>((resolve, reject) => {
-      pending = { provider, state, nonce, verifier, scopes: scopes.join(" "), resolve, reject };
-      void launch(url);
+    return start(async (current) => {
+      if (NATIVE_SIGN_IN_PROVIDERS.has(provider)) {
+        if (await nativeLeg(current, provider as NativeSignInProvider)) return;
+        if (current.done) return;
+      }
+      await browserLeg(current, provider);
     });
   }
 
@@ -126,53 +211,65 @@ export function createAuth(config: AuthConfig): Auth {
     if (!NATIVE_SIGN_IN_PROVIDERS.has(provider)) {
       throw new AuthError("unknown", `native sign-in serves google, apple and facebook, not ${provider}`);
     }
-    const restore = beginSignIn();
-    const outcome = await runNativeSignIn(provider as NativeSignInProvider, restore, options?.audience);
-    if (outcome === "absent") {
-      const authError = new AuthError("no_launcher", `this host has no native sign-in channel for ${provider}`);
-      status.set("error");
-      error.set(authError);
-      throw authError;
-    }
+    return start(async (current) => {
+      if (await nativeLeg(current, provider as NativeSignInProvider, options?.audience)) return;
+      if (current.done) return;
+      fail(current, new AuthError("no_launcher", `there is no native sign-in here for ${provider}`));
+    });
   }
 
-  type NativeOutcome = "absent" | "done";
-
-  async function runNativeSignIn(
-    provider: NativeSignInProvider,
-    restore: { restoreStatus: AuthStatus; restoreError: AuthError | null },
-    audience?: string,
-  ): Promise<NativeOutcome> {
-    const epoch = generation;
+  async function nativeLeg(current: Attempt, provider: NativeSignInProvider, audience?: string): Promise<boolean> {
     const rawNonce = createNonce();
-    let result: NativeSignInResult;
+    let result: NativeSignInResult | null = null;
     try {
-      const answered = await nativeSignIn({ provider, nonce: rawNonce });
-      if (!answered) return "absent";
-      result = answered;
-    } catch (cause) {
-      if (generation !== epoch) throw toAuthError(cause);
-      if (nativeCancelled(cause)) {
-        status.set(restore.restoreStatus);
-        error.set(restore.restoreError);
-        throw new AuthError("access_denied", "the native sign-in was cancelled");
+      if (hostAvailable()) {
+        const scopes = config.scopes?.[provider];
+        result = await nativeSignIn({ provider, nonce: rawNonce, ...(scopes ? { scopes } : {}) });
       }
-      const authError = toAuthError(cause);
-      status.set("error");
-      error.set(authError);
-      throw authError;
+      if (!result && !current.done) {
+        await platform.load?.();
+        if (!current.done) result = await platformSignIn(provider, rawNonce, audience);
+      }
+    } catch (cause) {
+      const failure = platformError(cause);
+      if (failure.code === "access_denied" || hostCancelled(cause)) {
+        fail(current, new AuthError("access_denied", "the native sign-in was cancelled"), true);
+      } else {
+        fail(current, failure);
+      }
+      return true;
     }
+    if (!result) return false;
+    if (current.done) return true;
     status.set("exchanging");
+    const epoch = generation;
     try {
       await publishNativeSession(provider, result, rawNonce, audience, epoch);
-      return "done";
+      if (attempt === current) attempt = null;
+      current.resolve();
     } catch (cause) {
-      const authError = toAuthError(cause);
-      if (generation !== epoch) throw authError;
-      status.set("error");
-      error.set(authError);
-      throw authError;
+      fail(current, platformError(cause));
     }
+    return true;
+  }
+
+  async function platformSignIn(
+    provider: NativeSignInProvider,
+    rawNonce: string,
+    audience: string | undefined,
+  ): Promise<NativeSignInResult | null> {
+    if (provider === "facebook" || !platform.hasNativeSignIn(provider)) return null;
+    const expected = audience ?? config.nativeAudiences?.[provider];
+    if (!expected) return null;
+    const credential = await platform.signInNative(provider, rawNonce, expected);
+    if (!credential) return null;
+    return {
+      provider,
+      ...(provider === "apple" ? { identityToken: credential.idToken } : { idToken: credential.idToken }),
+      authorizationCode: credential.authorizationCode ?? undefined,
+      fullName: credential.name ?? undefined,
+      email: credential.email ?? undefined,
+    };
   }
 
   async function publishNativeSession(
@@ -188,68 +285,72 @@ export function createAuth(config: AuthConfig): Auth {
     if (result.nonce !== undefined && result.nonce !== rawNonce) {
       throw new AuthError("nonce_mismatch", "the native sign-in echoed a nonce the core did not send");
     }
-    const providerInfo = providerConfig(provider, mockBaseUrl);
-    const fallbackScope = providerInfo.defaultScopes.join(" ");
+    const settings = settingsFor(provider);
+    const catalog = providerConfig(provider, mockBaseUrl);
+    const fallbackScope = result.scopes?.join(" ") || catalog.defaultScopes.join(" ");
+    const nowMs = () => clock.nowMs();
+    const googleAudience = audience ?? config.nativeAudiences?.google;
+    const exchangesCode =
+      provider === "google" &&
+      !!result.serverAuthCode &&
+      (!result.idToken || !googleAudience || settings.brokerUrl !== undefined);
     let next: Session;
-    let raw: Record<string, unknown>;
-    if (provider === "google" && result.serverAuthCode) {
-      const exchangeConfig: ProviderConfig = config.brokerUrl ? { ...providerInfo, needsBroker: true } : providerInfo;
+    let info: UserInfo;
+    if (exchangesCode) {
+      const exchangeConfig = settings.brokerUrl ? { ...catalog, needsBroker: true } : catalog;
       const response = await exchangeCode({
         config: exchangeConfig,
-        clientId: config.clientId,
-        redirectUri: config.redirectUri,
-        code: result.serverAuthCode,
-        brokerUrl: config.brokerUrl,
-        nowMs: () => clock.nowMs(),
+        clientId: settings.clientId,
+        redirectUri: settings.redirectUri,
+        code: result.serverAuthCode as string,
+        brokerUrl: settings.brokerUrl,
+        nowMs,
         fallbackScope,
       });
       let claims: Record<string, unknown> | null = null;
-      if (response.idToken && providerInfo.jwksUrl) {
+      if (response.idToken && catalog.jwksUrl) {
         claims = await verifyIdToken({
           idToken: response.idToken,
-          jwksUrl: providerInfo.jwksUrl,
-          issuer: providerInfo.issuer,
-          audience: config.clientId,
-          nowMs: () => clock.nowMs(),
+          jwksUrl: catalog.jwksUrl,
+          issuer: catalog.issuer,
+          audience: settings.clientId,
+          nowMs,
         });
       }
-      if (providerInfo.userinfoUrl) {
-        raw = await fetchUserInfo(providerInfo.userinfoUrl, response.accessToken);
+      let raw: Record<string, unknown>;
+      if (catalog.userinfoUrl) {
+        raw = await fetchUserInfo(catalog.userinfoUrl, response.accessToken);
       } else if (claims) {
         raw = claims;
       } else {
         throw new AuthError("unknown", "neither userinfo nor id-token claims came back");
       }
-      next = {
-        provider,
-        accessToken: response.accessToken,
-        refreshToken: response.refreshToken,
-        idToken: response.idToken,
-        expiresAt: response.expiresAt,
-        scope: response.scope,
-      };
+      next = { provider, ...response };
+      info = mapUserInfo(provider, raw);
     } else if (provider === "google" && result.idToken) {
       const built = await idTokenSession(
         provider,
-        providerInfo,
+        catalog,
         result.idToken,
-        { audience: audience ?? config.nativeAudiences?.google, audienceField: "nativeAudiences.google", nonceRule: "verbatim" },
+        { audience: googleAudience, audienceField: "nativeAudiences.google", nonceRule: "verbatim" },
         rawNonce,
-        () => clock.nowMs(),
+        nowMs,
       );
-      next = built.session;
-      raw = built.claims;
+      next = { ...built.session, scope: fallbackScope };
+      info = mapUserInfo(provider, built.claims);
     } else if (provider === "apple" && result.identityToken) {
       const built = await idTokenSession(
         provider,
-        providerInfo,
+        catalog,
         result.identityToken,
         { audience: audience ?? config.nativeAudiences?.apple, audienceField: "nativeAudiences.apple", nonceRule: "sha256" },
         rawNonce,
-        () => clock.nowMs(),
+        nowMs,
       );
-      next = { ...built.session, authorizationCode: result.authorizationCode };
-      raw = built.claims;
+      next = { ...built.session, scope: fallbackScope, authorizationCode: result.authorizationCode };
+      info = mapUserInfo(provider, built.claims);
+      info.name ??= result.fullName;
+      info.email ??= result.email;
     } else if (provider === "facebook" && result.accessToken) {
       next = {
         provider,
@@ -257,191 +358,333 @@ export function createAuth(config: AuthConfig): Auth {
         expiresAt: typeof result.expiresAt === "number" ? result.expiresAt : 0,
         scope: fallbackScope,
       };
-      if (!providerInfo.userinfoUrl) throw new AuthError("unknown", "facebook has no userinfo endpoint");
-      raw = await fetchUserInfo(providerInfo.userinfoUrl, result.accessToken);
+      if (!catalog.userinfoUrl) throw new AuthError("unknown", "facebook has no userinfo endpoint");
+      info = mapUserInfo(provider, await fetchUserInfo(catalog.userinfoUrl, result.accessToken));
+    } else if (provider === "facebook" && result.authenticationToken) {
+      const built = await idTokenSession(
+        provider,
+        { ...catalog, jwksUrl: FACEBOOK_LIMITED_JWKS },
+        result.authenticationToken,
+        {
+          audience: audience ?? config.nativeAudiences?.facebook ?? settings.clientId,
+          audienceField: "nativeAudiences.facebook",
+          nonceRule: "verbatim",
+        },
+        rawNonce,
+        nowMs,
+      );
+      next = { ...built.session, scope: fallbackScope };
+      info = mapUserInfo(provider, built.claims);
     } else {
       throw new AuthError("unknown", `the host returned no ${provider} credential the core can consume`);
     }
-    if (generation !== epoch) throw new AuthError("unknown", "cancelled by a sign-out or a newer sign-in");
-    await store.save(next);
+    await adopt(next, info, epoch);
+  }
+
+  function superseded(): AuthError {
+    return new AuthError("unknown", "cancelled by a sign-out or a newer sign-in");
+  }
+
+  async function adopt(next: Session, info: UserInfo, epoch: number): Promise<void> {
+    if (generation !== epoch) throw superseded();
+    const known = user();
+    if (known && known.id === info.id && session()?.provider === next.provider) {
+      info.name ??= known.name;
+      info.email ??= known.email;
+    }
+    const stored: StoredSession = { ...next, user: info };
+    sessionGeneration += 1;
+    await store.save(stored);
     if (generation !== epoch) {
       try {
         await store.clear();
       } catch {
       }
-      throw new AuthError("unknown", "cancelled by a sign-out or a newer sign-in");
+      throw superseded();
     }
     session.set(next);
-    user.set(mapUserInfo(provider, raw));
+    user.set(info);
     status.set("authenticated");
     error.set(null);
   }
 
-  async function launch(url: string): Promise<void> {
-    const waiting = pending;
-    if (!waiting) return;
-    try {
-      if (hostAvailable()) {
-        const callbackUrl = await hostAuthorize(url, redirectScheme(), {
-          verifier: waiting.verifier,
-          state: waiting.state,
-          provider: waiting.provider,
-        });
-        if (pending !== waiting) return;
-        await deliverRedirect(callbackUrl);
+  async function browserLeg(current: Attempt, provider: ProviderId): Promise<void> {
+    const settings = settingsFor(provider);
+    const known = providerInfo(provider);
+    const info = known instanceof Promise ? await known : known;
+    await platform.load?.();
+    if (current.done) return;
+    const relayed = settings.returnUri !== undefined;
+    const target = settings.returnUri ?? settings.redirectUri;
+    const native = platform.name();
+    const loopback = native !== "" && isLoopback(target);
+    const viaHost = !loopback && hostAvailable();
+    const viaSheet = loopback || (!viaHost && SYSTEM_SHEETS.has(native));
+    let redirectUri = settings.redirectUri;
+    if (viaSheet) {
+      const effective = platform.prepare(target, config.ephemeral ?? false);
+      if (!relayed) redirectUri = effective;
+    }
+    const verifier = createCodeVerifier();
+    const challenge = await codeChallengeS256(verifier);
+    const state = relayed ? `${createState()}.${challenge}` : createState();
+    const nonce = createNonce();
+    const scopes = config.scopes?.[provider] ?? info.defaultScopes;
+    const url = buildAuthorizeUrl({
+      provider: info,
+      clientId: settings.clientId,
+      redirectUri,
+      scopes,
+      codeChallenge: info.usePkce ? challenge : undefined,
+      state,
+      nonce: info.wantsNonce ? nonce : undefined,
+    });
+    if (current.done) return;
+    current.pending = { provider, state, nonce, verifier, scopes: scopes.join(" "), redirectUri, target, relayed };
+    config.onAuthorizeUrl?.(url);
+    if (viaSheet) return openSheet(current, url, state);
+    if (viaHost) {
+      let callbackUrl: string | null;
+      try {
+        callbackUrl = await hostAuthorize(url, schemeOf(target), { verifier, state, provider });
+      } catch (cause) {
+        const failure = platformError(cause);
+        fail(current, failure, failure.code === "access_denied");
         return;
       }
-      stopLinkListener?.();
-      let live = true;
-      const unsubscribe = UrlScheme.on("open", ({ url: link }) => {
-        if (pending !== waiting || !isRedirectLink(link, config.redirectUri)) return;
-        stopLinkListener?.();
-        void deliverRedirect(link).catch(() => {});
-      });
-      stopLinkListener = () => {
-        if (!live) return;
-        live = false;
-        unsubscribe();
-      };
-      const result = await openUrl(url);
-      if (!result.opened) {
-        throw new AuthError("no_launcher", `nothing opens ${redirectScheme()} URLs, so no browser can launch`);
+      if (current.done) return;
+      if (callbackUrl !== null) return finishWith(current, callbackUrl);
+      if (SYSTEM_SHEETS.has(platform.name())) {
+        platform.prepare(target, config.ephemeral ?? false);
+        return openSheet(current, url, state);
       }
+    }
+    await openAndListen(current, url, target);
+  }
+
+  async function openSheet(current: Attempt, url: string, state: string): Promise<void> {
+    let callbackUrl: string;
+    try {
+      callbackUrl = await platform.open(url, state, timeoutMs);
     } catch (cause) {
-      stopLinkListener?.();
-      const authError = toAuthError(cause);
-      if (pending === waiting) {
-        pending = null;
-        status.set("error");
-        error.set(authError);
-        waiting.reject(authError);
-      }
+      const failure = platformError(cause);
+      fail(current, failure, failure.code === "access_denied");
+      return;
+    }
+    if (!current.done) await finishWith(current, callbackUrl);
+  }
+
+  async function finishWith(current: Attempt, callbackUrl: string): Promise<void> {
+    try {
+      await deliver(callbackUrl, current);
+    } catch (cause) {
+      fail(current, platformError(cause));
     }
   }
 
-  async function deliverRedirect(callbackUrl: string): Promise<void> {
-    const waiting = pending;
+  async function openAndListen(current: Attempt, url: string, target: string): Promise<void> {
+    const unsubscribe = UrlScheme.on("open", ({ url: link }) => {
+      if (attempt !== current || !isRedirectLink(link, target)) return;
+      void deliver(link, current).catch(() => {});
+    });
+    current.cleanup.push(unsubscribe);
+    const result = await openUrl(url);
+    if (!result.opened) {
+      throw new AuthError("no_launcher", `nothing opens ${schemeOf(target)} URLs, so no browser can launch`);
+    }
+  }
+
+  async function deliver(callbackUrl: string, waiting: Attempt | null): Promise<void> {
+    if (waiting?.consumed) return;
+    const pending = waiting?.pending ?? null;
+    const callback = parseCallback(callbackUrl);
+    if (pending && callback.state !== pending.state) {
+      const mismatch = new AuthError("state_mismatch", "the callback carries no state, or its state does not match the one sent");
+      status.set("error");
+      error.set(mismatch);
+      throw mismatch;
+    }
+    if (!waiting || !pending) {
+      const failure = callback.error
+        ? callbackError(callback.error, callback.errorDescription)
+        : new AuthError("unknown", "no sign-in is waiting for a redirect");
+      if (!session() && !waiting) {
+        status.set("error");
+        error.set(failure);
+      }
+      throw failure;
+    }
+    waiting.consumed = true;
+    if (callback.error || !callback.code) {
+      const failure = callback.error
+        ? callbackError(callback.error, callback.errorDescription)
+        : new AuthError("unknown", "the callback carries no code");
+      fail(waiting, failure);
+      throw failure;
+    }
     const epoch = generation;
+    status.set("exchanging");
+    error.set(null);
     try {
-      const callback = parseCallback(callbackUrl);
-      if (waiting && callback.state !== waiting.state) {
-        throw new AuthError("state_mismatch", "the callback carries no state, or its state does not match the one sent");
-      }
-      if (callback.error) throw callbackError(callback.error, callback.errorDescription);
-      if (!waiting) throw new AuthError("unknown", "no sign-in is waiting for a redirect");
-      if (!callback.code) throw new AuthError("unknown", "the callback carries no code");
-      status.set("exchanging");
-      const providerInfo = providerConfig(waiting.provider, mockBaseUrl);
-      const response = await exchangeCode({
-        config: providerInfo,
-        clientId: config.clientId,
-        redirectUri: config.redirectUri,
-        code: callback.code,
-        codeVerifier: waiting.verifier,
-        brokerUrl: config.brokerUrl,
-        nowMs: () => clock.nowMs(),
-        fallbackScope: waiting.scopes,
-      });
-      let claims: Record<string, unknown> | null = null;
-      if (response.idToken && providerInfo.jwksUrl) {
-        claims = await verifyIdToken({
-          idToken: response.idToken,
-          jwksUrl: providerInfo.jwksUrl,
-          issuer: providerInfo.issuer,
-          audience: config.clientId,
-          expectedNonce: providerInfo.wantsNonce ? waiting.nonce : undefined,
-          nowMs: () => clock.nowMs(),
-        });
-      }
-      const raw = providerInfo.userinfoUrl ? await fetchUserInfo(providerInfo.userinfoUrl, response.accessToken) : claims;
-      if (!raw) throw new AuthError("unknown", "neither userinfo nor id-token claims came back");
-      if (generation !== epoch) {
-        throw new AuthError("unknown", "cancelled by a sign-out or a newer sign-in");
-      }
-      const next: Session = {
-        provider: waiting.provider,
-        accessToken: response.accessToken,
-        refreshToken: response.refreshToken,
-        idToken: response.idToken,
-        expiresAt: response.expiresAt,
-        scope: response.scope,
-      };
-      await store.save(next);
-      if (generation !== epoch) {
-        try {
-          await store.clear();
-        } catch {
-        }
-        throw new AuthError("unknown", "cancelled by a sign-out or a newer sign-in");
-      }
-      session.set(next);
-      user.set(mapUserInfo(waiting.provider, raw));
-      status.set("authenticated");
-      error.set(null);
-      pending = null;
+      await redeem(pending, callback, epoch);
+      if (attempt === waiting) attempt = null;
       waiting.resolve();
     } catch (cause) {
-      const authError = toAuthError(cause);
-      if (generation !== epoch) {
-        if (waiting) waiting.reject(authError);
-        else throw authError;
-        return;
+      const failure = platformError(cause);
+      fail(waiting, failure);
+      throw failure;
+    }
+  }
+
+  async function redeem(pending: Pending, callback: CallbackResult, epoch: number): Promise<void> {
+    const settings = settingsFor(pending.provider);
+    const known = providerInfo(pending.provider);
+    const info = known instanceof Promise ? await known : known;
+    const response = await exchangeCode({
+      config: throughBroker(info, settings),
+      clientId: settings.clientId,
+      redirectUri: pending.redirectUri,
+      code: callback.code as string,
+      codeVerifier: pending.verifier,
+      relayed: pending.relayed,
+      brokerUrl: settings.brokerUrl,
+      nowMs: () => clock.nowMs(),
+      fallbackScope: pending.scopes,
+    });
+    let claims: Record<string, unknown> | null = null;
+    if (response.idToken && info.jwksUrl) {
+      claims = await verifyIdToken({
+        idToken: response.idToken,
+        jwksUrl: info.jwksUrl,
+        issuer: info.issuer,
+        audience: settings.clientId,
+        expectedNonce: info.wantsNonce ? pending.nonce : undefined,
+        nowMs: () => clock.nowMs(),
+      });
+    }
+    const raw = info.userinfoUrl ? await fetchUserInfo(info.userinfoUrl, response.accessToken) : claims;
+    if (!raw) throw new AuthError("unknown", "neither userinfo nor id-token claims came back");
+    const profile = mapUserInfo(pending.provider, raw);
+    if (pending.provider === "github" && !profile.email && info.userinfoUrl) {
+      profile.email = await fetchPrimaryEmail(`${info.userinfoUrl}/emails`, response.accessToken);
+    }
+    if (pending.provider === "apple" && callback.user) addApplePosted(profile, callback.user);
+    await adopt({ provider: pending.provider, ...response }, profile, epoch);
+  }
+
+  async function restore(): Promise<void> {
+    const epoch = sessionGeneration;
+    let loaded: StoredSession | null;
+    try {
+      loaded = await store.load();
+    } catch {
+      return;
+    }
+    if (!loaded || sessionGeneration !== epoch) return;
+    const { user: savedUser, ...stored } = loaded;
+    const expired = sessionExpired(stored, clock.nowMs());
+    if (expired && !stored.refreshToken && !identityOnly(stored)) {
+      try {
+        await store.clear();
+      } catch {
       }
-      pending = null;
-      status.set("error");
-      error.set(authError);
-      if (waiting) waiting.reject(authError);
-      else throw authError;
+      return;
+    }
+    session.set(stored);
+    user.set(savedUser ?? null);
+    if (attempt) attempt.restoreStatus = "authenticated";
+    else status.set("authenticated");
+    if (expired && stored.refreshToken && !attempt) {
+      try {
+        await refresh();
+      } catch {
+      }
+    }
+    if (!savedUser) void recoverUser(epoch);
+  }
+
+  async function recoverUser(epoch: number): Promise<void> {
+    const current = session();
+    if (!current) return;
+    try {
+      const known = providerInfo(current.provider);
+      const info = known instanceof Promise ? await known : known;
+      let raw: Record<string, unknown> | null = null;
+      if (info.userinfoUrl && !identityOnly(current)) raw = await fetchUserInfo(info.userinfoUrl, current.accessToken);
+      else if (current.idToken) raw = decodeJwt(current.idToken).claims;
+      if (!raw || sessionGeneration !== epoch || session() !== current) return;
+      const profile = mapUserInfo(current.provider, raw);
+      user.set(profile);
+      const stored: StoredSession = { ...current, user: profile };
+      await store.save(stored);
+    } catch {
     }
   }
 
   async function resumeParkedAuthorize(): Promise<void> {
     const record = await loadPendingAuthorize();
-    if (!record || pending) return;
-    const waiting = pendingFromRecord(record);
-    if (record.callbackUrl && waiting) {
-      pending = waiting;
+    if (!record || attempt) return;
+    const parked = await pendingFromRecord(record);
+    if (attempt) return;
+    const callbackUrl = record.callbackUrl;
+    if (callbackUrl && parked) {
+      const done = start(async (current) => {
+        current.pending = parked;
+        await finishWith(current, callbackUrl);
+      });
       const epoch = generation;
       try {
-        await deliverRedirect(record.callbackUrl);
+        await done;
       } catch {
       }
-      if (generation === epoch || !pending) await clearPendingAuthorize();
+      if (generation === epoch || !attempt) await clearPendingAuthorize();
       return;
     }
-    if (!waiting) await clearPendingAuthorize();
+    if (!parked) await clearPendingAuthorize();
     error.set(new AuthError("interrupted", "a previous sign-in did not finish; start it again"));
     if (!session()) status.set("error");
   }
 
-  function pendingFromRecord(record: PendingAuthorize): Pending | null {
+  async function pendingFromRecord(record: PendingAuthorize): Promise<Pending | null> {
     if (!record.url || !record.state || !record.provider) return null;
+    const provider = record.provider as ProviderId;
     let url: URL;
+    let info: ProviderConfig | undefined;
     try {
       url = new URL(record.url);
+      info = await providerInfo(provider);
     } catch {
       return null;
     }
-    const provider = record.provider as ProviderId;
-    const providerInfo: ProviderConfig | undefined = providerConfig(provider, mockBaseUrl);
-    if (!providerInfo || providerInfo.id !== provider) return null;
+    if (!info || info.id !== provider) return null;
     if (url.searchParams.get("state") !== record.state) return null;
-    if (providerInfo.wantsNonce && !url.searchParams.get("nonce")) return null;
-    if (providerInfo.usePkce && !record.verifier) return null;
+    if (info.wantsNonce && !url.searchParams.get("nonce")) return null;
+    if (info.usePkce && !record.verifier) return null;
     const scope = url.searchParams.get("scope");
+    const settings = settingsFor(provider);
     return {
       provider,
       state: record.state,
       nonce: url.searchParams.get("nonce") ?? undefined,
       verifier: record.verifier,
-      scopes: scope && scope.trim() ? scope : providerInfo.defaultScopes.join(" "),
-      resolve: () => {},
-      reject: () => {},
+      scopes: scope && scope.trim() ? scope : info.defaultScopes.join(" "),
+      redirectUri: settings.redirectUri,
+      target: settings.returnUri ?? settings.redirectUri,
+      relayed: settings.returnUri !== undefined,
     };
   }
 
+  function refresh(): Promise<void> {
+    refreshing ??= doRefresh().finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
+  }
+
   async function doRefresh(): Promise<void> {
-    const epoch = generation;
+    const attempts = generation;
+    const epoch = sessionGeneration;
+    const signedOut = signOuts;
     const current = session();
     if (!current?.refreshToken) {
       const authError = new AuthError("invalid_grant", "no refresh token to refresh with");
@@ -452,18 +695,18 @@ export function createAuth(config: AuthConfig): Auth {
     status.set("refreshing");
     error.set(null);
     try {
-      const providerInfo = providerConfig(current.provider, mockBaseUrl);
+      const settings = settingsFor(current.provider);
+      const known = providerInfo(current.provider);
+      const info = known instanceof Promise ? await known : known;
       const response = await refreshTokens({
-        config: providerInfo,
-        clientId: config.clientId,
+        config: throughBroker(info, settings),
+        clientId: settings.clientId,
         refreshToken: current.refreshToken,
-        brokerUrl: config.brokerUrl,
+        brokerUrl: settings.brokerUrl,
         nowMs: () => clock.nowMs(),
         fallbackScope: current.scope,
       });
-      if (generation !== epoch) {
-        throw new AuthError("unknown", "cancelled by a sign-out or a newer sign-in");
-      }
+      if (sessionGeneration !== epoch) throw superseded();
       const next: Session = {
         ...current,
         accessToken: response.accessToken,
@@ -472,24 +715,25 @@ export function createAuth(config: AuthConfig): Auth {
         expiresAt: response.expiresAt,
         scope: response.scope,
       };
-      await store.save(next);
-      if (generation !== epoch) {
-        try {
-          await store.clear();
-        } catch {
+      const stored: StoredSession = { ...next, user: user() ?? undefined };
+      await store.save(stored);
+      if (sessionGeneration !== epoch) {
+        if (signOuts !== signedOut) {
+          try {
+            await store.clear();
+          } catch {
+          }
         }
-        throw new AuthError("unknown", "cancelled by a sign-out or a newer sign-in");
+        throw superseded();
       }
       session.set(next);
-      status.set("authenticated");
+      if (!attempt && status() === "refreshing") status.set("authenticated");
     } catch (cause) {
-      const authError = toAuthError(cause);
-      if (generation !== epoch) {
-        throw authError;
-      }
+      const authError = platformError(cause);
+      if (generation !== attempts || sessionGeneration !== epoch) throw authError;
       status.set("error");
       error.set(authError);
-      if (authError.code === "invalid_grant" || authError.code === "expired_code") {
+      if (authError.code === "invalid_grant") {
         session.set(null);
         user.set(null);
         try {
@@ -501,26 +745,45 @@ export function createAuth(config: AuthConfig): Auth {
     }
   }
 
+  async function revoke(current: Session): Promise<void> {
+    if (identityOnly(current)) return;
+    const settings = settingsFor(current.provider);
+    const known = providerInfo(current.provider);
+    const info = known instanceof Promise ? await known : known;
+    const useRefresh = !!current.refreshToken && current.provider !== "facebook" && current.provider !== "github";
+    await revokeToken({
+      config: throughBroker(info, settings),
+      brokerUrl: settings.brokerUrl,
+      clientId: settings.clientId,
+      token: useRefresh ? (current.refreshToken as string) : current.accessToken,
+      tokenTypeHint: useRefresh ? "refresh_token" : "access_token",
+    });
+  }
+
+  async function signOutNative(provider: ProviderId): Promise<void> {
+    if (!NATIVE_SIGN_IN_PROVIDERS.has(provider)) return;
+    if (await hostSignOutNative(provider as NativeSignInProvider)) return;
+    if (provider === "google") await platform.signOutNative(provider);
+  }
+
   async function signOut(): Promise<void> {
     generation += 1;
+    sessionGeneration += 1;
+    signOuts += 1;
+    const epoch = generation;
     const current = session();
-    const waiting = pending;
-    pending = null;
-    waiting?.reject(new AuthError("unknown", "sign-out cancelled the sign-in"));
-    if (current) {
-      try {
-        await revokeToken({
-          config: providerConfig(current.provider, mockBaseUrl),
-          brokerUrl: config.brokerUrl,
-          token: current.refreshToken ?? current.accessToken,
-        });
-      } catch {
-      }
+    const waiting = attempt;
+    attempt = null;
+    if (waiting) {
+      platform.cancel();
+      waiting.reject(new AuthError("unknown", "sign-out cancelled the sign-in"));
     }
+    const revocation = current ? revoke(current) : Promise.resolve();
+    revocation.catch(() => {});
     try {
       await store.clear();
     } catch (cause) {
-      const authError = toAuthError(cause);
+      const authError = platformError(cause);
       status.set("error");
       error.set(authError);
       throw authError;
@@ -529,6 +792,28 @@ export function createAuth(config: AuthConfig): Auth {
     user.set(null);
     status.set("idle");
     error.set(null);
+    try {
+      await revocation;
+      if (current) await signOutNative(current.provider);
+    } catch (cause) {
+      const authError = platformError(cause);
+      if (generation === epoch) {
+        status.set("error");
+        error.set(authError);
+      }
+      throw authError;
+    }
+  }
+
+  function cancel(): void {
+    const waiting = attempt;
+    if (!waiting) return;
+    platform.cancel();
+    fail(waiting, new AuthError("access_denied", "the sign-in was cancelled"), true);
+  }
+
+  async function discover(provider: ProviderId): Promise<void> {
+    await providerInfo(provider);
   }
 
   return {
@@ -539,16 +824,26 @@ export function createAuth(config: AuthConfig): Auth {
     signIn: (provider: ProviderId): Promise<void> => untracked(() => signIn(provider)),
     signInNative: (provider: NativeSignInProvider, options?: { audience?: string }): Promise<void> =>
       untracked(() => signInNative(provider, options)),
-    handleRedirect: (url: string): Promise<void> => untracked(() => deliverRedirect(url)),
-    refresh: (): Promise<void> =>
-      untracked(() => {
-        refreshing ??= doRefresh().finally(() => {
-          refreshing = null;
-        });
-        return refreshing;
-      }),
+    handleRedirect: (url: string): Promise<void> => untracked(() => deliver(url, attempt)),
+    refresh: (): Promise<void> => untracked(() => refresh()),
     signOut: (): Promise<void> => untracked(() => signOut()),
+    cancel: (): void => untracked(() => cancel()),
+    resume: (): Promise<void> => untracked(() => restore()),
+    discover: (provider: ProviderId): Promise<void> => untracked(() => discover(provider)),
   };
+}
+
+function identityOnly(session: Session): boolean {
+  return session.idToken !== undefined && session.idToken === session.accessToken;
+}
+
+function schemeOf(uri: string): string {
+  return new URL(uri).protocol.slice(0, -1);
+}
+
+function isLoopback(uri: string): boolean {
+  const url = new URL(uri);
+  return url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "[::1]");
 }
 
 function isRedirectLink(link: string, redirectUri: string): boolean {
@@ -556,8 +851,20 @@ function isRedirectLink(link: string, redirectUri: string): boolean {
   return bare(link) === bare(redirectUri);
 }
 
+function addApplePosted(profile: UserInfo, posted: string): void {
+  try {
+    const value = JSON.parse(posted) as { name?: { firstName?: string; lastName?: string }; email?: string };
+    const name = [value.name?.firstName, value.name?.lastName].filter(Boolean).join(" ");
+    if (name) profile.name ??= name;
+    if (value.email) profile.email ??= value.email;
+  } catch {
+  }
+}
+
 function callbackError(error: string, description: string | null): AuthError {
-  if (error === "access_denied") return new AuthError("access_denied", description ?? "the user denied the request");
+  if (error === "access_denied" || error === "user_cancelled_authorize") {
+    return new AuthError("access_denied", description ?? "the user denied the request");
+  }
   if (error === "expired_token" || error === "expired_code" || error === "authorization_expired") {
     return new AuthError("expired_code", description ?? error);
   }
@@ -596,13 +903,4 @@ async function idTokenSession(
     },
     claims,
   };
-}
-
-function nativeCancelled(cause: unknown): boolean {
-  const message = cause instanceof Error ? cause.message : String(cause);
-  return message === "cancelled" || message.startsWith("cancelled");
-}
-
-function toAuthError(cause: unknown): AuthError {
-  return cause instanceof AuthError ? cause : new AuthError("unknown", cause instanceof Error ? cause.message : String(cause));
 }
