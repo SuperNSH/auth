@@ -217,7 +217,7 @@ test("mock sign-in: authorize URL, exchange, session screen", async () => {
 test("no host: the authorize URL opens, and the paste-back finishes the loop", async () => {
   const keys = await rsaKeys();
   scenario.reset();
-  const app = await open("./App.tsx", { clock: { time: 0 }, network: mockRoutes(keys) });
+  const app = await open("./tests/browser-desktop.tsx", { clock: { time: 0 }, network: mockRoutes(keys) });
   await app.waitFor("role:button[Sign in with Mock]");
   await app.press("role:button[Sign in with Mock]");
 
