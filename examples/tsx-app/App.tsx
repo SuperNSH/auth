@@ -1,6 +1,7 @@
 import { host, mount, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { createAuth, type AuthConfig, type Platform, type ProviderId } from "nsh-auth";
+import { nativePlatform } from "nsh-auth/testing";
 
 const PROVIDERS: ProviderId[] = ["google", "facebook", "discord", "github", "apple", "microsoft", "x", "oidc", "mock"];
 
@@ -68,12 +69,18 @@ function browserOnlyPlatform(): Platform {
   return { ...fakePlatform({ platform: "linux", answer: "hang" }), storeAvailable: async () => false };
 }
 
+function platformWithoutModule(): Platform {
+  return nativePlatform(() => Promise.reject(new ReferenceError("could not load module 'nsh-auth/native'")));
+}
+
 const fakeSheet = host.params.fakeSheet as unknown as FakeSheet | undefined;
 const platform = fakeSheet
   ? fakePlatform(fakeSheet)
-  : host.params.browserOnly === true
-    ? browserOnlyPlatform()
-    : undefined;
+  : host.params.noNativeModule === true
+    ? platformWithoutModule()
+    : host.params.browserOnly === true
+      ? browserOnlyPlatform()
+      : undefined;
 const overrides = (host.params.config ?? {}) as unknown as Partial<AuthConfig>;
 
 const auth = createAuth({

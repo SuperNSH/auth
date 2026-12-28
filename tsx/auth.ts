@@ -226,7 +226,10 @@ export function createAuth(config: AuthConfig): Auth {
         const scopes = config.scopes?.[provider];
         result = await nativeSignIn({ provider, nonce: rawNonce, ...(scopes ? { scopes } : {}) });
       }
-      if (!result && !current.done) result = await platformSignIn(provider, rawNonce, audience);
+      if (!result && !current.done) {
+        await platform.load?.();
+        if (!current.done) result = await platformSignIn(provider, rawNonce, audience);
+      }
     } catch (cause) {
       const failure = platformError(cause);
       if (failure.code === "access_denied" || hostCancelled(cause)) {
@@ -409,12 +412,14 @@ export function createAuth(config: AuthConfig): Auth {
     const settings = settingsFor(provider);
     const known = providerInfo(provider);
     const info = known instanceof Promise ? await known : known;
+    await platform.load?.();
     if (current.done) return;
     const relayed = settings.returnUri !== undefined;
     const target = settings.returnUri ?? settings.redirectUri;
-    const loopback = isLoopback(target);
+    const native = platform.name();
+    const loopback = native !== "" && isLoopback(target);
     const viaHost = !loopback && hostAvailable();
-    const viaSheet = loopback || (!viaHost && SYSTEM_SHEETS.has(platform.name()));
+    const viaSheet = loopback || (!viaHost && SYSTEM_SHEETS.has(native));
     let redirectUri = settings.redirectUri;
     if (viaSheet) {
       const effective = platform.prepare(target, config.ephemeral ?? false);

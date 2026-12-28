@@ -1,4 +1,4 @@
-import { NativeAuth } from "nsh-auth/native";
+import type { NativeAuth } from "nsh-auth/native";
 import { AuthError, type AuthErrorCode } from "./errors";
 
 export interface NativeCredential {
@@ -9,6 +9,7 @@ export interface NativeCredential {
 }
 
 export interface Platform {
+  load?(): Promise<void>;
   name(): string;
   hasNativeSignIn(provider: string): boolean;
   prepare(redirectUri: string, ephemeral: boolean): string;
@@ -43,33 +44,73 @@ export function platformError(cause: unknown): AuthError {
   return new AuthError(typeof code === "string" && CODES.has(code) ? (code as AuthErrorCode) : "unknown", message);
 }
 
-export function nativePlatform(): Platform {
+export type NativeImport = () => Promise<{ NativeAuth: new () => NativeAuth }>;
+
+export function nativePlatform(importNative: NativeImport = () => import("nsh-auth/native")): Platform {
   let instance: NativeAuth | null = null;
-  const native = (): NativeAuth => (instance ??= new NativeAuth());
-  const settle = async <T>(work: () => Promise<T>): Promise<T> => {
+  let loading: Promise<NativeAuth | null> | null = null;
+  const memory = new Map<string, string>();
+  const load = (): Promise<NativeAuth | null> =>
+    (loading ??= importNative().then(
+      ({ NativeAuth }) => (instance = new NativeAuth()),
+      () => null,
+    ));
+  const settle = async <T>(work: (native: NativeAuth) => Promise<T>, without: () => T): Promise<T> => {
     try {
-      return await work();
+      const native = instance ?? (await load());
+      return native ? await work(native) : without();
     } catch (cause) {
       throw platformError(cause);
     }
   };
+  const noSheet = (): never => {
+    throw new AuthError("no_launcher", "there is no system sign-in here");
+  };
   return {
-    name: () => native().platform(),
-    hasNativeSignIn: (provider) => native().hasNativeSignIn(provider),
+    load: async () => {
+      await load();
+    },
+    name: () => instance?.platform() ?? "",
+    hasNativeSignIn: (provider) => instance?.hasNativeSignIn(provider) ?? false,
     prepare: (redirectUri, ephemeral) => {
+      if (!instance) return noSheet();
       try {
-        return native().prepare(redirectUri, ephemeral);
+        return instance.prepare(redirectUri, ephemeral);
       } catch (cause) {
         throw platformError(cause);
       }
     },
-    open: (url, state, timeoutMs) => settle(() => native().open(url, state, timeoutMs)),
+    open: (url, state, timeoutMs) => settle((native) => native.open(url, state, timeoutMs), noSheet),
     cancel: () => instance?.cancel(),
-    signInNative: (provider, nonce, audience) => settle(() => native().signInNative(provider, nonce, audience)),
-    signOutNative: (provider) => settle(() => native().signOutNative(provider)),
-    storeAvailable: () => settle(() => native().storeAvailable()),
-    storeLoad: (key) => settle(() => native().storeLoad(key)),
-    storeSave: (key, value) => settle(() => native().storeSave(key, value)),
-    storeClear: (key) => settle(() => native().storeClear(key)),
+    signInNative: (provider, nonce, audience) =>
+      settle<NativeCredential | null>(
+        (native) => native.signInNative(provider, nonce, audience),
+        () => null,
+      ),
+    signOutNative: (provider) =>
+      settle(
+        (native) => native.signOutNative(provider),
+        () => {},
+      ),
+    storeAvailable: () =>
+      settle(
+        (native) => native.storeAvailable(),
+        () => false,
+      ),
+    storeLoad: (key) =>
+      settle(
+        (native) => native.storeLoad(key),
+        () => memory.get(key) ?? null,
+      ),
+    storeSave: (key, value) =>
+      settle(
+        (native) => native.storeSave(key, value),
+        () => void memory.set(key, value),
+      ),
+    storeClear: (key) =>
+      settle(
+        (native) => native.storeClear(key),
+        () => void memory.delete(key),
+      ),
   };
 }

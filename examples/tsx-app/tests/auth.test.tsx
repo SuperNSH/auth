@@ -1952,3 +1952,90 @@ test("a failed revocation is reported and still signs out", async () => {
   expect(app.shows("id:sign-in-mock")).toBe(true);
   expect(hostStore.has(SESSION_KEY)).toBe(false);
 });
+
+for (const storage of ["auto", "native"] as const) {
+  test(`without a native module the browser loop signs in and storage ${storage} needs no error`, async () => {
+    const keys = await rsaKeys();
+    scenario.reset();
+    const app = await open("../App.tsx", {
+      clock: { time: 0 },
+      network: mockRoutes(keys),
+      host: { params: { noNativeModule: true, config: { storage } } },
+    });
+    await app.waitFor("id:sign-in-mock");
+    await app.press("id:sign-in-mock");
+    await app.waitFor("text:status authorizing");
+    const parts = authorizeParts(app.openedUrls()[0] ?? "");
+    scenario.nonce = parts.nonce ?? "";
+    await app.openWithUrl(`${REDIRECT}?code=${scenario.code}&state=${parts.state}`);
+    await app.waitFor("text:status authenticated");
+    expect(app.shows("id:error")).toBe(false);
+    await app.press("id:sign-out");
+    await app.waitFor("text:status idle");
+    expect(app.shows("id:error")).toBe(false);
+  });
+}
+
+test("without a native module a loopback redirect goes to the browser, not to a listener", async () => {
+  scenario.reset();
+  const redirectUri = "http://127.0.0.1/callback";
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: {},
+    host: { params: { noNativeModule: true, config: { redirectUri } } },
+  });
+  await app.waitFor("id:sign-in-mock");
+  await app.press("id:sign-in-mock");
+  await app.waitFor("text:status authorizing");
+  expect(new URL(app.openedUrls()[0] ?? "").searchParams.get("redirect_uri")).toBe(redirectUri);
+  expect(app.shows("id:error")).toBe(false);
+});
+
+test("without a native module the host's bridge signs in and keeps the session", async () => {
+  const keys = await rsaKeys();
+  scenario.reset();
+  const hostStore = new Map<string, unknown>();
+  const hosted = hostOptions({
+    store: hostStore,
+    onAuthorize: (url) => {
+      scenario.nonce = authorizeParts(url).nonce ?? "";
+      return `${REDIRECT}?code=host-code&state=${authorizeParts(url).state}`;
+    },
+  });
+  const app = await open("../App.tsx", {
+    clock: { time: 0 },
+    network: mockRoutes(keys),
+    host: { ...hosted, params: { noNativeModule: true } },
+  });
+  await app.waitFor("id:sign-in-mock");
+  await app.press("id:sign-in-mock");
+  await app.waitFor("text:status authenticated");
+  expect(typeof hostStore.get(SESSION_KEY)).toBe("string");
+  expect(app.shows("id:error")).toBe(false);
+});
+
+test("without a native module there is no native-only sign-in", async () => {
+  scenario.reset();
+  const app = await open("../App.tsx", { clock: { time: 0 }, network: {}, host: { params: { noNativeModule: true } } });
+  await app.waitFor("id:sign-in-native-facebook");
+  await app.press("id:sign-in-native-facebook");
+  await app.waitFor("text:error no_launcher");
+  expect(app.openedUrls()).toHaveLength(0);
+});
+
+test("an app that links the module reaches it and its system sheet", async () => {
+  const keys = await rsaKeys();
+  scenario.reset();
+  const app = await open("./native-module.tsx", {
+    clock: { time: 0 },
+    network: {
+      ...mockRoutes(keys),
+      [`POST ${MOCK}/mock/token`]: { body: { access_token: "mock-access", refresh_token: "mock-refresh" } },
+    },
+    host: { params: { browserOnly: false } },
+  });
+  await app.waitFor("id:sign-in-mock");
+  await app.press("id:sign-in-mock");
+  await app.waitFor("text:status authenticated");
+  expect(app.openedUrls()).toHaveLength(0);
+});
