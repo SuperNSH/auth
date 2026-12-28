@@ -2,7 +2,7 @@
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-SIM_UDID="DEE48BA7-1919-47BC-A04A-887B6D2AB046"
+SIM_UDID="${SIM_UDID:-DEE48BA7-1919-47BC-A04A-887B6D2AB046}"
 APP="$SCRIPT_DIR/build/derived/Build/Products/Debug-iphonesimulator/NshAuthSandbox.app"
 RESOLVED="$SCRIPT_DIR/NshAuthHostIOS.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 
@@ -86,5 +86,7 @@ fi
 find "$APP" -type f \( -name '*.plist' -o -name '*.entitlements' -o -name '*.xml' \) -print0 \
     | plist_secret_hits | grep -q . \
     && { echo "gate failed: a plist-embedded client_secret value was found in the app bundle" >&2; exit 1; }
+
+"$SCRIPT_DIR/scripts/first-screen.sh" "$SIM_UDID" "$APP" "$SCRIPT_DIR/build/first-screen"
 
 echo "gate passed: $APP"
