@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.1] - 2026-12-30
+
+- Require NSH 0.12.0.
+
 ## [0.6.0] - 2026-12-28
 
 - New: `nsh add nsh-auth` gives an app the system sign-in sheet and secure session storage without its own host: ASWebAuthenticationSession on iOS and macOS, Custom Tabs on Android, the system browser on Windows and Linux, and a popup with a redirect page on the web. Rust and TSX use the same names.
