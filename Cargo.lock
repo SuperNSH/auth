@@ -2641,7 +2641,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-auth"
-version = "0.6.0"
+version = "0.6.2"
 dependencies = [
  "android-native-keyring-store",
  "apple-native-keyring-store",
@@ -2679,7 +2679,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-auth-keyring"
-version = "0.6.0"
+version = "0.6.2"
 dependencies = [
  "apple-native-keyring-store",
  "keyring-core",
